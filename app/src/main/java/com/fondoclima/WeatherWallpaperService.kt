@@ -75,7 +75,7 @@ class WeatherWallpaperService : WallpaperService() {
             }
         """.trimIndent()
 
-        // Segmentador inteligente ML Kit (solo para salpicaduras, brillo húmedo y realce nocturno)
+        // Segmentador inteligente ML Kit (solo para salpicaduras y brillo húmedo)
         private val segmenter by lazy {
             val options = SubjectSegmenterOptions.Builder()
                 .enableForegroundBitmap()
@@ -495,7 +495,7 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawColor(Color.parseColor("#1a1f2c"))
                 }
 
-                // 2. Atmósfera dinámica según hora del día (amanecer, día, atardecer, noche cerrada)
+                // 2. Atmósfera dinámica según hora del día (amanecer, día, atardecer, noche cerrada sin silueta gris)
                 val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
                 val isSunrise = activeIsDay == 1 && hour in 6..8
                 val isSunset = activeIsDay == 1 && hour in 18..20
@@ -503,44 +503,18 @@ class WeatherWallpaperService : WallpaperService() {
                 val tintPaint = Paint()
                 when {
                     activeIsDay == 0 -> {
-                        // Noche cerrada real (cielo muy oscuro, montañas oscuras)
+                        // Noche cerrada arriba y moto nítida con colores reales abajo
                         tintPaint.shader = LinearGradient(
                             0f, 0f, 0f, h,
                             intArrayOf(
-                                Color.argb(235, 3, 6, 18),
-                                Color.argb(215, 6, 12, 30),
-                                Color.argb(175, 10, 16, 36)
+                                Color.argb(235, 3, 6, 18),   // Cielo muy oscuro
+                                Color.argb(200, 6, 12, 30),  // Horizonte oscuro
+                                Color.argb(110, 10, 16, 36)  // Suelo y moto más claros y nítidos
                             ),
                             floatArrayOf(0f, 0.50f, 1f),
                             Shader.TileMode.CLAMP
                         )
                         canvas.drawRect(0f, 0f, w, h, tintPaint)
-
-                        // Resaltar la moto de noche con la máscara para que no se pierda
-                        val mask = subjectMask
-                        if (bmp != null && mask != null) {
-                            val maskScale = maxOf(w / mask.width, h / mask.height) * 1.04f
-                            val mdx = (w - mask.width * maskScale) / 2f + bgOffsetX
-                            val mdy = (h - mask.height * maskScale) / 2f + bgOffsetY
-                            val subjectMatrix = Matrix().apply {
-                                setScale(maskScale, maskScale)
-                                postTranslate(mdx, mdy)
-                            }
-                            val bikeHighlight = Paint().apply {
-                                isAntiAlias = true
-                                alpha = 95
-                                colorFilter = PorterDuffColorFilter(
-                                    Color.argb(255, 220, 232, 255),
-                                    PorterDuff.Mode.SRC_IN
-                                )
-                            }
-                            canvas.save()
-                            if (depth == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                                canvas.concat(camMatrix)
-                            }
-                            canvas.drawBitmap(mask, subjectMatrix, bikeHighlight)
-                            canvas.restore()
-                        }
 
                         // Luna y estrellas más visibles sobre el cielo oscuro
                         if (!isFoggy && !isStorm) {
