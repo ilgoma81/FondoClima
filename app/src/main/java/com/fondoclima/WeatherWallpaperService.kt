@@ -22,6 +22,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Calendar
 import java.util.concurrent.Executors
 import kotlin.math.sin
 import kotlin.random.Random
@@ -234,9 +235,6 @@ class WeatherWallpaperService : WallpaperService() {
             }
         }
 
-        // Genera en segundo plano las 2 capas de la Escena Espacial:
-        // 1) Moto recortada en ALTA RESOLUCIÓN
-        // 2) Fondo limpio (sin la moto) para que no se duplique al inclinar
         private fun detectSubjectAndBuildLayers(originalBmp: Bitmap) {
             if (isSegmenting) return
             isSegmenting = true
@@ -280,10 +278,8 @@ class WeatherWallpaperService : WallpaperService() {
             val w = orig.width
             val h = orig.height
 
-            // 1. Escalamos la máscara suavemente a la resolución original de tu foto
             val maskHD = Bitmap.createScaledBitmap(lowResMask, w, h, true)
 
-            // 2. Recorte de tu moto en ALTA RESOLUCIÓN (nítido, sin píxeles)
             val fg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val fgCanvas = Canvas(fg)
             fgCanvas.drawBitmap(orig, 0f, 0f, null)
@@ -292,7 +288,6 @@ class WeatherWallpaperService : WallpaperService() {
             }
             fgCanvas.drawBitmap(maskHD, 0f, 0f, cutPaint)
 
-            // 3. Fondo limpio: creamos una versión suave del fondo para rellenar detrás de la moto
             val tinyW = (w / 14).coerceAtLeast(1)
             val tinyH = (h / 14).coerceAtLeast(1)
             val blurredSmall = Bitmap.createScaledBitmap(orig, tinyW, tinyH, true)
@@ -300,17 +295,14 @@ class WeatherWallpaperService : WallpaperService() {
 
             val bg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val bgCanvas = Canvas(bg)
-            // Base: la foto original
             bgCanvas.drawBitmap(orig, 0f, 0f, null)
 
-            // Preparamos un parche desenfocado ligeramente expandido justo donde está la moto
             val holeFill = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val holeCanvas = Canvas(holeFill)
             holeCanvas.drawBitmap(blurredFull, 0f, 0f, null)
             holeCanvas.drawBitmap(maskHD, 0f, 0f, cutPaint)
             bgCanvas.drawBitmap(holeFill, 0f, 0f, null)
 
-            // Liberamos bitmaps temporales
             maskHD.recycle()
             blurredSmall.recycle()
             blurredFull.recycle()
@@ -394,7 +386,6 @@ class WeatherWallpaperService : WallpaperService() {
                 val h = canvas.height.toFloat()
                 time += 0.05f
 
-                // Desplazamientos suaves para la Escena Espacial en 2 capas
                 val bgOffsetX = tiltX * 28f
                 val bgOffsetY = -tiltY * 22f
                 val subjectOffsetX = -tiltX * 36f
@@ -464,38 +455,100 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawColor(Color.parseColor("#1a1f2c"))
                 }
 
-                // 2. Filtro día / noche + Estrellas finas solo en el cielo
+                // 2. Atmósfera dinámica según hora del día (amanecer, día, atardecer, noche)
+                val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                val isSunrise = activeIsDay == 1 && hour in 6..8
+                val isSunset = activeIsDay == 1 && hour in 18..20
+
                 val tintPaint = Paint()
-                if (activeIsDay == 0) {
-                    tintPaint.color = Color.argb(120, 10, 20, 50)
-                    canvas.drawRect(0f, 0f, w, h, tintPaint)
+                when {
+                    activeIsDay == 0 -> {
+                        tintPaint.shader = LinearGradient(
+                            0f, 0f, 0f, h,
+                            intArrayOf(
+                                Color.argb(175, 5, 10, 28),
+                                Color.argb(125, 12, 22, 48),
+                                Color.argb(65, 18, 28, 52)
+                            ),
+                            floatArrayOf(0f, 0.45f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                        canvas.drawRect(0f, 0f, w, h, tintPaint)
 
-                    if (!isFoggy && !isStorm) {
-                        val starPaint = Paint().apply { isAntiAlias = true }
-                        for (s in stars) {
-                            if (isPointOnSubject(s[0], s[1])) continue
+                        if (!isFoggy && !isStorm) {
+                            val moonX = w * 0.78f + bgOffsetX * 0.35f
+                            val moonY = h * 0.16f + bgOffsetY * 0.35f
+                            val moonHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                shader = RadialGradient(
+                                    moonX, moonY, w * 0.22f,
+                                    Color.argb(65, 210, 228, 255),
+                                    Color.TRANSPARENT,
+                                    Shader.TileMode.CLAMP
+                                )
+                            }
+                            canvas.drawCircle(moonX, moonY, w * 0.22f, moonHalo)
 
-                            val sx = s[0] * w + fgOffsetX * 0.25f
-                            val sy = s[1] * h + fgOffsetY * 0.25f
-                            val horizonFade = (1f - ((s[1] - 0.22f) / 0.16f).coerceIn(0f, 1f))
-                            val twinkle = (sin((time * s[4] + s[3]).toDouble()).toFloat() + 1f) * 0.5f
-                            val alpha = ((40 + twinkle * 190) * horizonFade).toInt().coerceIn(0, 255)
+                            val moonCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = Color.argb(215, 238, 244, 255)
+                            }
+                            canvas.drawCircle(moonX, moonY, w * 0.048f, moonCore)
 
-                            if (alpha > 8) {
-                                starPaint.color = Color.argb(alpha, 235, 244, 255)
-                                canvas.drawCircle(sx, sy, s[2], starPaint)
+                            val starPaint = Paint().apply { isAntiAlias = true }
+                            for (s in stars) {
+                                if (isPointOnSubject(s[0], s[1])) continue
+
+                                val sx = s[0] * w + fgOffsetX * 0.25f
+                                val sy = s[1] * h + fgOffsetY * 0.25f
+                                val horizonFade = (1f - ((s[1] - 0.22f) / 0.16f).coerceIn(0f, 1f))
+                                val twinkle = (sin((time * s[4] + s[3]).toDouble()).toFloat() + 1f) * 0.5f
+                                val alpha = ((40 + twinkle * 190) * horizonFade).toInt().coerceIn(0, 255)
+
+                                if (alpha > 8) {
+                                    starPaint.color = Color.argb(alpha, 235, 244, 255)
+                                    canvas.drawCircle(sx, sy, s[2], starPaint)
+                                }
                             }
                         }
                     }
-                } else if (activeCode == 0 || activeCode == 1) {
-                    val sunShader = RadialGradient(
-                        w * 0.85f + bgOffsetX * 0.5f, h * 0.12f + bgOffsetY * 0.5f, w * 0.7f,
-                        Color.argb(90, 255, 220, 120),
-                        Color.TRANSPARENT,
-                        Shader.TileMode.CLAMP
-                    )
-                    tintPaint.shader = sunShader
-                    canvas.drawRect(0f, 0f, w, h, tintPaint)
+
+                    isSunrise -> {
+                        tintPaint.shader = LinearGradient(
+                            0f, 0f, 0f, h,
+                            intArrayOf(
+                                Color.argb(55, 110, 95, 165),
+                                Color.argb(65, 255, 170, 145),
+                                Color.argb(20, 255, 210, 160)
+                            ),
+                            floatArrayOf(0f, 0.42f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                        canvas.drawRect(0f, 0f, w, h, tintPaint)
+                    }
+
+                    isSunset -> {
+                        tintPaint.shader = LinearGradient(
+                            0f, 0f, 0f, h,
+                            intArrayOf(
+                                Color.argb(65, 95, 65, 130),
+                                Color.argb(80, 255, 140, 65),
+                                Color.argb(25, 255, 185, 95)
+                            ),
+                            floatArrayOf(0f, 0.45f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                        canvas.drawRect(0f, 0f, w, h, tintPaint)
+                    }
+
+                    activeCode == 0 || activeCode == 1 -> {
+                        val sunShader = RadialGradient(
+                            w * 0.85f + bgOffsetX * 0.5f, h * 0.12f + bgOffsetY * 0.5f, w * 0.7f,
+                            Color.argb(95, 255, 224, 130),
+                            Color.TRANSPARENT,
+                            Shader.TileMode.CLAMP
+                        )
+                        tintPaint.shader = sunShader
+                        canvas.drawRect(0f, 0f, w, h, tintPaint)
+                    }
                 }
 
                 // 3. Nublado suave
@@ -517,7 +570,6 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                     canvas.drawBitmap(fgSubject, subjectMatrix, null)
 
-                    // Brillo húmedo sutil sobre la moto cuando llueve
                     if (isRaining && !isSnowing) {
                         val wetSheenPaint = Paint().apply {
                             isAntiAlias = true
