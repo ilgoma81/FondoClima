@@ -36,7 +36,7 @@ class WeatherWallpaperService : WallpaperService() {
 
         // Hasta 180 gotas: [x, y, longitud, grosor]
         private val drops = List(180) {
-            val depth = Random.nextFloat() // 0 = lejos, 1 = cerca
+            val depth = Random.nextFloat()
             floatArrayOf(
                 Random.nextFloat(),
                 Random.nextFloat(),
@@ -102,7 +102,6 @@ class WeatherWallpaperService : WallpaperService() {
         }
 
         private fun getCoordinates(): Pair<Double, Double> {
-            // Coordenadas por defecto (Elche) si no hay permiso o señal
             val defaultCoords = Pair(38.2622, -0.7011)
             val fineGranted = ContextCompat.checkSelfPermission(
                 this@WeatherWallpaperService, Manifest.permission.ACCESS_FINE_LOCATION
@@ -139,7 +138,7 @@ class WeatherWallpaperService : WallpaperService() {
 
         private fun fetchWeatherIfNeeded() {
             val now = System.currentTimeMillis()
-            if (now - lastFetch < 30 * 60 * 1000) return // Actualizar cada 30 min
+            if (now - lastFetch < 30 * 60 * 1000) return
             lastFetch = now
 
             executor.execute {
@@ -169,6 +168,25 @@ class WeatherWallpaperService : WallpaperService() {
                 val h = canvas.height.toFloat()
                 time += 0.05f
 
+                // Comprobar si hay un modo de prueba activo
+                val prefs = getSharedPreferences("fondo_clima_prefs", Context.MODE_PRIVATE)
+                val mode = prefs.getString("weather_mode", "auto") ?: "auto"
+
+                val activeCode: Int
+                val activeIsDay: Int
+                val activePrecip: Double
+
+                when (mode) {
+                    "sun" -> { activeCode = 0; activeIsDay = 1; activePrecip = 0.0 }
+                    "night" -> { activeCode = 0; activeIsDay = 0; activePrecip = 0.0 }
+                    "fog" -> { activeCode = 45; activeIsDay = 1; activePrecip = 0.0 }
+                    "drizzle" -> { activeCode = 51; activeIsDay = 1; activePrecip = 0.4 }
+                    "rain" -> { activeCode = 65; activeIsDay = 1; activePrecip = 5.0 }
+                    "storm" -> { activeCode = 95; activeIsDay = 0; activePrecip = 6.0 }
+                    "snow" -> { activeCode = 73; activeIsDay = 1; activePrecip = 0.0 }
+                    else -> { activeCode = weatherCode; activeIsDay = isDay; activePrecip = precipitation }
+                }
+
                 // 1. Foto de fondo
                 val bmp = backgroundBitmap
                 if (bmp != null) {
@@ -186,10 +204,10 @@ class WeatherWallpaperService : WallpaperService() {
 
                 // 2. Filtro día / noche
                 val tintPaint = Paint()
-                if (isDay == 0) {
+                if (activeIsDay == 0) {
                     tintPaint.color = Color.argb(120, 10, 20, 50)
                     canvas.drawRect(0f, 0f, w, h, tintPaint)
-                } else if (weatherCode == 0 || weatherCode == 1) {
+                } else if (activeCode == 0 || activeCode == 1) {
                     val sunShader = RadialGradient(
                         w * 0.85f, h * 0.12f, w * 0.7f,
                         Color.argb(90, 255, 220, 120),
@@ -200,11 +218,11 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawRect(0f, 0f, w, h, tintPaint)
                 }
 
-                val isStorm = weatherCode >= 95
-                val isRaining = weatherCode in 51..67 || weatherCode in 80..82 || isStorm || precipitation > 0.0
-                val isSnowing = weatherCode in 71..77 || weatherCode in 85..86
-                val isFoggy = weatherCode == 45 || weatherCode == 48
-                val isCloudy = weatherCode == 2 || weatherCode == 3
+                val isStorm = activeCode >= 95
+                val isRaining = activeCode in 51..67 || activeCode in 80..82 || isStorm || activePrecip > 0.0
+                val isSnowing = activeCode in 71..77 || activeCode in 85..86
+                val isFoggy = activeCode == 45 || activeCode == 48
+                val isCloudy = activeCode == 2 || activeCode == 3
 
                 // 3. Nublado suave
                 if (isCloudy) {
@@ -245,8 +263,8 @@ class WeatherWallpaperService : WallpaperService() {
                 // 5. Lluvia graduada según intensidad real
                 if (isRaining && !isSnowing) {
                     val (activeDrops, speedFactor) = when {
-                        isStorm || precipitation >= 4.0 || weatherCode in listOf(65, 82) -> Pair(drops.size, 1.35f)
-                        precipitation >= 1.0 || weatherCode in listOf(61, 63, 80, 81) -> Pair(95, 1.0f)
+                        isStorm || activePrecip >= 4.0 || activeCode in listOf(65, 82) -> Pair(drops.size, 1.35f)
+                        activePrecip >= 1.0 || activeCode in listOf(61, 63, 80, 81) -> Pair(95, 1.0f)
                         else -> Pair(45, 0.7f)
                     }
 
