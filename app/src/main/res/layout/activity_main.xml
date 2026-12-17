@@ -6,17 +6,8 @@
     android:gravity="center"
     android:padding="24dp">
 
-    <TextView
-        android:id="@+id/tvStatus"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Elige una foto y activa el fondo animado"
-        android:textSize="18sp"
-        android:gravity="center"
-        android:layout_marginBottom="24dp" />
-
     <Button
-        android:id="@+id/btnPickImage"
+        android:id="@+id/btnPickPhoto"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="1. Elegir foto de la galería"
@@ -27,4 +18,5 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="2. Establecer como fondo animado" />
+
 </LinearLayout>
