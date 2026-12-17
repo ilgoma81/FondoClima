@@ -1,22 +1,90 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:gravity="center"
-    android:padding="24dp">
+    android:layout_height="match_parent">
 
-    <Button
-        android:id="@+id/btnPickPhoto"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="1. Elegir foto de la galería"
-        android:layout_marginBottom="16dp" />
+        android:orientation="vertical"
+        android:gravity="center"
+        android:padding="24dp">
 
-    <Button
-        android:id="@+id/btnSetWallpaper"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="2. Establecer como fondo animado" />
+        <Button
+            android:id="@+id/btnPickPhoto"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="1. Elegir foto de la galería"
+            android:layout_marginBottom="12dp" />
 
-</LinearLayout>
+        <Button
+            android:id="@+id/btnSetWallpaper"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="2. Establecer como fondo animado"
+            android:layout_marginBottom="24dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Modo de clima (pruebas):"
+            android:textStyle="bold"
+            android:layout_marginBottom="8dp" />
+
+        <RadioGroup
+            android:id="@+id/rgWeatherMode"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <RadioButton
+                android:id="@+id/rbAuto"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Real (GPS automático)" />
+
+            <RadioButton
+                android:id="@+id/rbSun"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Sol despejado" />
+
+            <RadioButton
+                android:id="@+id/rbNight"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Noche despejada" />
+
+            <RadioButton
+                android:id="@+id/rbFog"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Niebla en movimiento" />
+
+            <RadioButton
+                android:id="@+id/rbDrizzle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Llovizna suave" />
+
+            <RadioButton
+                android:id="@+id/rbRain"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Lluvia fuerte" />
+
+            <RadioButton
+                android:id="@+id/rbStorm"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Tormenta con rayos" />
+
+            <RadioButton
+                android:id="@+id/rbSnow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Nieve" />
+
+        </RadioGroup>
+
+    </LinearLayout>
+</ScrollView>
