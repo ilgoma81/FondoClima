@@ -50,7 +50,7 @@ class WeatherWallpaperService : WallpaperService() {
         private var precipitation = 0.0
         private var lastFetch = 0L
 
-        // Shader espacial AGSL (para Android 13+) con zoom corregido a 1.02
+        // Shader espacial AGSL mejorado (6 pasadas de Parallax Occlusion ligero)
         private var depthRuntimeShader: Any? = null
         private val depthShaderCode = """
             uniform shader uImage;
@@ -60,18 +60,26 @@ class WeatherWallpaperService : WallpaperService() {
             uniform float2 uImageSize;
 
             half4 main(float2 fragCoord) {
-                float scale = max(uResolution.x / uImageSize.x, uResolution.y / uImageSize.y) * 1.02;
+                float scale = max(uResolution.x / uImageSize.x, uResolution.y / uImageSize.y) * 1.04;
                 float2 scaledSize = uImageSize * scale;
                 float2 origin = (uResolution - scaledSize) * 0.5;
-                float2 imgCoord = (fragCoord - origin) / scale;
+                float2 baseCoord = (fragCoord - origin) / scale;
+                float2 maxCoord = uImageSize - float2(1.0);
 
-                float2 dCoord = clamp(imgCoord, float2(0.0), uImageSize - float2(1.0));
-                float depth = uDepth.eval(dCoord).r;
+                // Parallax iterativo: refina la profundidad en varios pasos para evitar bordes estirados
+                float2 maxShift = uOffset * 68.0;
+                float2 currentCoord = baseCoord;
+                float prevDepth = uDepth.eval(clamp(currentCoord, float2(0.0), maxCoord)).r;
 
-                // Deformación continua según el tono de gris (blanco = cerca, negro = lejos)
-                float2 shifted = imgCoord + uOffset * (depth - 0.5) * 42.0;
-                shifted = clamp(shifted, float2(0.0), uImageSize - float2(1.0));
-                return uImage.eval(shifted);
+                for (int i = 0; i < 6; i++) {
+                    float d = uDepth.eval(clamp(currentCoord, float2(0.0), maxCoord)).r;
+                    float smoothD = mix(prevDepth, d, 0.65);
+                    currentCoord = baseCoord + maxShift * (smoothD - 0.5);
+                    prevDepth = smoothD;
+                }
+
+                currentCoord = clamp(currentCoord, float2(0.0), maxCoord);
+                return uImage.eval(currentCoord);
             }
         """.trimIndent()
 
@@ -458,7 +466,7 @@ class WeatherWallpaperService : WallpaperService() {
                 val bmp = backgroundBitmap
                 val depth = depthBitmap
 
-                // 1. Foto principal con Shader Espacial (hardware canvas) o respaldo limpio con zoom 1.04f
+                // 1. Foto principal con Shader Espacial mejorado (hardware canvas) o respaldo limpio con zoom 1.04f
                 if (bmp != null) {
                     var usedShader = false
                     if (depth != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
