@@ -10,14 +10,16 @@
         android:allowBackup="true"
         android:label="Fondo Clima"
         android:supportsRtl="true"
-        android:theme="@style/Theme.AppCompat.DayNight.DarkActionBar">
+        android:theme="@style/Theme.AppCompat.DayNight.DarkActionBar"
         android:icon="@mipmap/ic_launcher_clima"
         android:roundIcon="@mipmap/ic_launcher_clima">
         
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_clima"
+            android:roundIcon="@mipmap/ic_launcher_clima">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
