@@ -116,11 +116,11 @@ class WeatherWallpaperService : WallpaperService() {
 
         override fun onSensorChanged(event: SensorEvent?) {
             if (event?.sensor?.type != Sensor.TYPE_ACCELEROMETER) return
-            // Suavizado para que el movimiento sea fluido y sin temblores
-            val targetX = (event.values[0] / 6f).coerceIn(-1f, 1f)
-            val targetY = ((event.values[1] - 4f) / 6f).coerceIn(-1f, 1f)
-            tiltX += (targetX - tiltX) * 0.12f
-            tiltY += (targetY - tiltY) * 0.12f
+            // Más sensibilidad y respuesta para que el efecto 3D se note claramente
+            val targetX = (event.values[0] / 4f).coerceIn(-1f, 1f)
+            val targetY = ((event.values[1] - 4f) / 4f).coerceIn(-1f, 1f)
+            tiltX += (targetX - tiltX) * 0.22f
+            tiltY += (targetY - tiltY) * 0.22f
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -221,11 +221,11 @@ class WeatherWallpaperService : WallpaperService() {
                 val h = canvas.height.toFloat()
                 time += 0.05f
 
-                // Desplazamiento base por inclinación del móvil (Parallax 3D)
-                val bgOffsetX = tiltX * 32f
-                val bgOffsetY = -tiltY * 22f
-                val fgOffsetX = -tiltX * 26f
-                val fgOffsetY = tiltY * 18f
+                // Desplazamiento reforzado por inclinación del móvil (Parallax 3D)
+                val bgOffsetX = tiltX * 95f
+                val bgOffsetY = -tiltY * 75f
+                val fgOffsetX = -tiltX * 85f
+                val fgOffsetY = tiltY * 65f
 
                 // Comprobar si hay un modo de prueba activo
                 val prefs = getSharedPreferences("fondo_clima_prefs", Context.MODE_PRIVATE)
@@ -246,10 +246,10 @@ class WeatherWallpaperService : WallpaperService() {
                     else -> { activeCode = weatherCode; activeIsDay = isDay; activePrecip = precipitation }
                 }
 
-                // 1. Foto de fondo (con ligero zoom extra 1.08 para el parallax 3D sin bordes negros)
+                // 1. Foto de fondo (con zoom extra 1.18 para que nunca asomen bordes negros al inclinar)
                 val bmp = backgroundBitmap
                 if (bmp != null) {
-                    val scale = maxOf(w / bmp.width, h / bmp.height) * 1.08f
+                    val scale = maxOf(w / bmp.width, h / bmp.height) * 1.18f
                     val dx = (w - bmp.width * scale) / 2f + bgOffsetX
                     val dy = (h - bmp.height * scale) / 2f + bgOffsetY
                     val matrix = Matrix().apply {
