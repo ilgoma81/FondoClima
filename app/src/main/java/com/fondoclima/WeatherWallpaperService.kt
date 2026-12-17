@@ -11,9 +11,12 @@ import android.os.Handler
 import android.os.Looper
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
-import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
+
+private data class Drop(var x: Float, var y: Float, var speed: Float, var length: Float)
+private data class Flake(var x: Float, var y: Float, var radius: Float, var speed: Float, var drift: Float)
+private data class Star(val x: Float, val y: Float, val radius: Float, val phase: Float)
 
 class WeatherWallpaperService : WallpaperService() {
 
@@ -60,11 +63,6 @@ class WeatherWallpaperService : WallpaperService() {
         }
         private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        // Partículas
-        private data class Drop(var x: Float, var y: Float, var speed: Float, var length: Float)
-        private data class Flake(var x: Float, var y: Float, var radius: Float, var speed: Float, var drift: Float)
-        private data class Star(val x: Float, val y: Float, val radius: Float, val phase: Float)
-
         private val rainDrops = mutableListOf<Drop>()
         private val snowFlakes = mutableListOf<Flake>()
         private val stars = mutableListOf<Star>()
@@ -105,14 +103,10 @@ class WeatherWallpaperService : WallpaperService() {
                         BitmapFactory.decodeStream(stream)
                     }
                 } else {
-                    BitmapFactory.decodeResource(resources, R.drawable.default_bg)
-                }
-            } catch (e: Exception) {
-                try {
-                    BitmapFactory.decodeResource(resources, R.drawable.default_bg)
-                } catch (_: Exception) {
                     null
                 }
+            } catch (_: Exception) {
+                null
             }
             scaledBitmap = null
         }
@@ -249,10 +243,8 @@ class WeatherWallpaperService : WallpaperService() {
 
                 // 2. Atmósfera dinámica (Noche / Luna / Sol / Nubes / Lluvia / Nieve)
                 if (activeIsDay == 0) {
-                    // Tinte nocturno general
                     canvas.drawColor(Color.argb(120, 10, 16, 35))
 
-                    // Estrellas suaves parpadeando
                     for (star in stars) {
                         val alpha = (90 + 130 * (0.5f + 0.5f * sin(time * 1.8f + star.phase))).toInt()
                         starPaint.color = Color.argb(alpha, 235, 240, 255)
@@ -289,7 +281,6 @@ class WeatherWallpaperService : WallpaperService() {
                         val sunX = w * 0.78f + bgOffsetX * 0.4f
                         val sunY = h * 0.30f + bgOffsetY * 0.4f
 
-                        // Baño de luz solar cálida en todo el cielo
                         tintPaint.shader = RadialGradient(
                             sunX, sunY, w * 1.15f,
                             intArrayOf(
@@ -302,7 +293,6 @@ class WeatherWallpaperService : WallpaperService() {
                         )
                         canvas.drawRect(0f, 0f, w, h, tintPaint)
 
-                        // Rayos solares suaves en diagonal
                         val rayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             strokeCap = Paint.Cap.ROUND
                         }
@@ -324,7 +314,6 @@ class WeatherWallpaperService : WallpaperService() {
                         }
                         canvas.restore()
 
-                        // Halo solar intenso cercano al disco
                         val innerHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             shader = RadialGradient(
                                 sunX, sunY, w * 0.24f,
@@ -335,7 +324,6 @@ class WeatherWallpaperService : WallpaperService() {
                         }
                         canvas.drawCircle(sunX, sunY, w * 0.24f, innerHalo)
 
-                        // Disco solar real (blanco-dorado nítido)
                         val sunCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = Color.argb(245, 255, 252, 235)
                         }
