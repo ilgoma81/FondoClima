@@ -407,7 +407,12 @@ class WeatherWallpaperService : WallpaperService() {
             val holder: SurfaceHolder = surfaceHolder
             var canvas: Canvas? = null
             try {
-                canvas = holder.lockCanvas() ?: return
+                canvas = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    holder.lockHardwareCanvas()
+                } else {
+                    holder.lockCanvas()
+                } ?: return
+
                 val w = canvas.width.toFloat()
                 val h = canvas.height.toFloat()
                 time += 0.05f
@@ -453,12 +458,19 @@ class WeatherWallpaperService : WallpaperService() {
                 val bmp = backgroundBitmap
                 val depth = depthBitmap
 
-                // 1. Foto principal con Shader Espacial (si existe wallpaper_depth.png en Android 13+)
-                //    o respaldo limpio con cámara 3D si no hay mapa de profundidad aún.
+                // 1. Foto principal con Shader Espacial (hardware canvas) o respaldo limpio con cámara 3D
                 if (bmp != null) {
+                    var usedShader = false
                     if (depth != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        drawWithDepthShader(canvas, bmp, depth, w, h)
-                    } else {
+                        try {
+                            drawWithDepthShader(canvas, bmp, depth, w, h)
+                            usedShader = true
+                        } catch (_: Exception) {
+                            usedShader = false
+                        }
+                    }
+
+                    if (!usedShader) {
                         val scale = maxOf(w / bmp.width, h / bmp.height) * 1.15f
                         val dx = (w - bmp.width * scale) / 2f + bgOffsetX
                         val dy = (h - bmp.height * scale) / 2f + bgOffsetY
