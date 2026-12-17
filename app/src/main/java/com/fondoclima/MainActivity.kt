@@ -3,10 +3,12 @@ package com.fondoclima
 import android.Manifest
 import android.app.WallpaperManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.widget.Button
+import android.widget.RadioGroup
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -62,6 +64,37 @@ class MainActivity : AppCompatActivity() {
                 )
             }
             startActivity(intent)
+        }
+
+        // Selector de modo de prueba
+        val prefs = getSharedPreferences("fondo_clima_prefs", Context.MODE_PRIVATE)
+        val rgMode = findViewById<RadioGroup>(R.id.rgWeatherMode)
+
+        val savedMode = prefs.getString("weather_mode", "auto")
+        val checkedId = when (savedMode) {
+            "sun" -> R.id.rbSun
+            "night" -> R.id.rbNight
+            "fog" -> R.id.rbFog
+            "drizzle" -> R.id.rbDrizzle
+            "rain" -> R.id.rbRain
+            "storm" -> R.id.rbStorm
+            "snow" -> R.id.rbSnow
+            else -> R.id.rbAuto
+        }
+        rgMode.check(checkedId)
+
+        rgMode.setOnCheckedChangeListener { _, id ->
+            val mode = when (id) {
+                R.id.rbSun -> "sun"
+                R.id.rbNight -> "night"
+                R.id.rbFog -> "fog"
+                R.id.rbDrizzle -> "drizzle"
+                R.id.rbRain -> "rain"
+                R.id.rbStorm -> "storm"
+                R.id.rbSnow -> "snow"
+                else -> "auto"
+            }
+            prefs.edit().putString("weather_mode", mode).apply()
         }
     }
 }
