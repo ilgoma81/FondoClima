@@ -55,14 +55,28 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
-        // Bancos de niebla en movimiento: [x, y, radio, velocidad]
-        private val fogBanks = List(12) {
+                // Bancos de niebla en 3 capas (3D parallax): [x, y, radio, velocidad, capa(0=lejos,1=medio,2=cerca)]
+        private val fogBanks = List(18) { i ->
+            val layer = i % 3 // Reparte en 3 profundidades
+            val speed = when (layer) {
+                0 -> 0.0025f + Random.nextFloat() * 0.0015f // Lejos: lenta
+                1 -> 0.0065f + Random.nextFloat() * 0.0030f // Media: normal
+                else -> 0.0130f + Random.nextFloat() * 0.0055f // Cerca: rápida
+            }
+            val radius = when (layer) {
+                0 -> 0.35f + Random.nextFloat() * 0.15f
+                1 -> 0.22f + Random.nextFloat() * 0.12f
+                else -> 0.14f + Random.nextFloat() * 0.10f
+            }
             floatArrayOf(
-                Random.nextFloat(),
-                0.15f + Random.nextFloat() * 0.8f,
-                0.28f + Random.nextFloat() * 0.25f,
-                0.0008f + Random.nextFloat() * 0.0014f
+                Random.nextFloat() * 1.4f - 0.2f,
+                0.10f + Random.nextFloat() * 0.85f,
+                radius,
+                speed,
+                layer.toFloat()
             )
+        }
+
         }
 
         private var lightningAlpha = 0f
@@ -232,30 +246,51 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawRect(0f, 0f, w, h, cloudPaint)
                 }
 
-                // 4. Niebla densa en movimiento
+                                // 4. Niebla 3D multicapa (efecto parallax con nubes alargadas)
                 if (isFoggy) {
                     val baseFog = Paint().apply {
-                        color = Color.argb(85, 205, 212, 220)
+                        color = Color.argb(35, 195, 205, 218)
                     }
                     canvas.drawRect(0f, 0f, w, h, baseFog)
 
                     val bankPaint = Paint().apply { isAntiAlias = true }
-                    for (b in fogBanks) {
-                        val cx = b[0] * w
-                        val cy = b[1] * h
-                        val radius = b[2] * maxOf(w, h)
-                        bankPaint.shader = RadialGradient(
-                            cx, cy, radius,
-                            Color.argb(75, 230, 235, 240),
-                            Color.TRANSPARENT,
-                            Shader.TileMode.CLAMP
-                        )
-                        canvas.drawCircle(cx, cy, radius, bankPaint)
+                    // Dibujamos en orden de atrás (0) hacia delante (2) para dar volumen 3D
+                    for (layer in 0..2) {
+                        for (b in fogBanks) {
+                            if (b[4].toInt() != layer) continue
 
-                        b[0] += b[3]
-                        if (b[0] > 1.4f) {
-                            b[0] = -0.4f
-                            b[1] = 0.15f + Random.nextFloat() * 0.8f
+                            val cx = b[0] * w
+                            val cy = b[1] * h
+                            val r = b[2] * maxOf(w, h)
+
+                            val alpha = when (layer) {
+                                0 -> 55  // Fondo suave
+                                1 -> 90  // Capa media
+                                else -> 120 // Primer plano más marcado
+                            }
+
+                            canvas.save()
+                            // Estira el círculo en horizontal para darle forma de nube/bruma real
+                            canvas.translate(cx, cy)
+                            canvas.scale(1.9f, 0.72f)
+                            bankPaint.shader = RadialGradient(
+                                0f, 0f, r,
+                                Color.argb(alpha, 232, 238, 246),
+                                Color.TRANSPARENT,
+                                Shader.TileMode.CLAMP
+                            )
+                            canvas.drawCircle(0f, 0f, r, bankPaint)
+                            canvas.restore()
+
+                            b[0] += b[3]
+                            if (b[0] > 1.55f) {
+                                b[0] = -0.55f
+                                b[1] = 0.10f + Random.nextFloat() * 0.85f
+                            }
+                        }
+                    }
+                }
+
                         }
                     }
                 }
