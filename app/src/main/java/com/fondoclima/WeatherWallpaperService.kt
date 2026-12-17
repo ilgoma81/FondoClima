@@ -444,30 +444,30 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawRect(0f, 0f, w, h, cloudPaint)
                 }
 
-                // 4. Capa del sujeto/moto (flota por delante con más velocidad y zoom 1.22)
+                // 4. Solo brillo húmedo sobre la silueta (misma posición exacta que el fondo para NO duplicar la moto)
                 val mask = subjectMask
-                if (bmp != null && mask != null) {
-                    val maskScale = maxOf(w / mask.width, h / mask.height) * 1.22f
-                    val mdx = (w - mask.width * maskScale) / 2f + subjectOffsetX
-                    val mdy = (h - mask.height * maskScale) / 2f + subjectOffsetY
+                if (bmp != null && mask != null && isRaining && !isSnowing) {
+                    val maskScale = maxOf(w / mask.width, h / mask.height) * 1.18f
+                    val mdx = (w - mask.width * maskScale) / 2f + bgOffsetX
+                    val mdy = (h - mask.height * maskScale) / 2f + bgOffsetY
                     val subjectMatrix = Matrix().apply {
                         setScale(maskScale, maskScale)
                         postTranslate(mdx, mdy)
                     }
-                    canvas.drawBitmap(mask, subjectMatrix, null)
-
-                    if (isRaining && !isSnowing) {
-                        val wetSheenPaint = Paint().apply {
-                            isAntiAlias = true
-                            alpha = 32
-                            colorFilter = PorterDuffColorFilter(
-                                Color.argb(255, 200, 230, 255),
-                                PorterDuff.Mode.SRC_IN
-                            )
-                        }
-                        canvas.drawBitmap(mask, subjectMatrix, wetSheenPaint)
+                    val wetSheenPaint = Paint().apply {
+                        isAntiAlias = true
+                        alpha = 32
+                        colorFilter = PorterDuffColorFilter(
+                            Color.argb(255, 200, 230, 255),
+                            PorterDuff.Mode.SRC_IN
+                        )
                     }
+                    canvas.save()
+                    canvas.concat(camMatrix)
+                    canvas.drawBitmap(mask, subjectMatrix, wetSheenPaint)
+                    canvas.restore()
                 }
+
 
                 // 5. Niebla 3D multicapa
                 if (isFoggy) {
