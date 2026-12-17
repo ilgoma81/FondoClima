@@ -53,15 +53,26 @@ class WeatherWallpaperService : WallpaperService() {
             SubjectSegmentation.getClient(options)
         }
 
-        // Sensor de inclinación (Parallax 3D)
+        // Sensores: Giroscopio (Rotation Vector) con respaldo a Acelerómetro
         private val sensorManager by lazy {
             getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        }
+        private val rotationSensor by lazy {
+            sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
         }
         private val accelerometer by lazy {
             sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         }
         private var tiltX = 0f
         private var tiltY = 0f
+        private val rotationMatrix = FloatArray(9)
+        private val orientationAngles = FloatArray(3)
+        private var basePitch = 0f
+        private var baseRoll = 0f
+        private var hasBaseOrientation = false
+
+        // Cámara 3D para dar perspectiva real al inclinar
+        private val camera3D = Camera()
 
         // Hasta 180 gotas cayendo: [x, y, longitud, grosor]
         private val drops = List(180) {
@@ -146,11 +157,36 @@ class WeatherWallpaperService : WallpaperService() {
         }
 
         override fun onSensorChanged(event: SensorEvent?) {
-            if (event?.sensor?.type != Sensor.TYPE_ACCELEROMETER) return
-            val targetX = (event.values[0] / 4f).coerceIn(-1f, 1f)
-            val targetY = ((event.values[1] - 4f) / 4f).coerceIn(-1f, 1f)
-            tiltX += (targetX - tiltX) * 0.22f
-            tiltY += (targetY - tiltY) * 0.22f
+            if (event == null) return
+            when (event.sensor.type) {
+                Sensor.TYPE_ROTATION_VECTOR -> {
+                    SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+                    SensorManager.getOrientation(rotationMatrix, orientationAngles)
+                    val pitch = orientationAngles[1]
+                    val roll = orientationAngles[2]
+
+                    if (!hasBaseOrientation) {
+                        basePitch = pitch
+                        baseRoll = roll
+                        hasBaseOrientation = true
+                    } else {
+                        // Recalibración suave para que no se quede "torcido" si cambias de postura
+                        basePitch += (pitch - basePitch) * 0.015f
+                        baseRoll += (roll - baseRoll) * 0.015f
+                    }
+
+                    val targetX = ((roll - baseRoll) / 0.45f).coerceIn(-1f, 1f)
+                    val targetY = ((pitch - basePitch) / 0.45f).coerceIn(-1f, 1f)
+                    tiltX += (targetX - tiltX) * 0.20f
+                    tiltY += (targetY - tiltY) * 0.20f
+                }
+                Sensor.TYPE_ACCELEROMETER -> {
+                    val targetX = (event.values[0] / 4f).coerceIn(-1f, 1f)
+                    val targetY = ((event.values[1] - 4f) / 4f).coerceIn(-1f, 1f)
+                    tiltX += (targetX - tiltX) * 0.20f
+                    tiltY += (targetY - tiltY) * 0.20f
+                }
+            }
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -158,7 +194,9 @@ class WeatherWallpaperService : WallpaperService() {
         override fun onVisibilityChanged(visible: Boolean) {
             this.visible = visible
             if (visible) {
-                accelerometer?.let {
+                hasBaseOrientation = false
+                val sensor = rotationSensor ?: accelerometer
+                sensor?.let {
                     sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
                 }
                 loadPhoto()
@@ -199,7 +237,6 @@ class WeatherWallpaperService : WallpaperService() {
             if (isSegmenting) return
             isSegmenting = true
             try {
-                // Reducimos tamaño solo para analizar más rápido y ahorrar RAM
                 val maxSide = 720f
                 val ratio = minOf(maxSide / bmp.width, maxSide / bmp.height, 1f)
                 val scaledBmp = if (ratio < 1f) {
@@ -229,7 +266,7 @@ class WeatherWallpaperService : WallpaperService() {
 
         // Comprueba si un punto normalizado (0..1) cae dentro de la silueta detectada
         private fun isPointOnSubject(nx: Float, ny: Float): Boolean {
-            val mask = subjectMask ?: return ny > 0.55f // Fallback: mitad inferior si no hay máscara
+            val mask = subjectMask ?: return ny > 0.55f
             val px = (nx * (mask.width - 1)).toInt().coerceIn(0, mask.width - 1)
             val py = (ny * (mask.height - 1)).toInt().coerceIn(0, mask.height - 1)
             return Color.alpha(mask.getPixel(px, py)) > 110
@@ -278,340 +315,4 @@ class WeatherWallpaperService : WallpaperService() {
             executor.execute {
                 try {
                     val (lat, lon) = getCoordinates()
-                    val urlStr = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=weather_code,is_day,precipitation"
-                    val conn = URL(urlStr).openConnection() as HttpURLConnection
-                    conn.connectTimeout = 5000
-                    conn.readTimeout = 5000
-                    val response = conn.inputStream.bufferedReader().readText()
-                    val current = JSONObject(response).getJSONObject("current")
-                    weatherCode = current.getInt("weather_code")
-                    isDay = current.getInt("is_day")
-                    precipitation = current.optDouble("precipitation", 0.0)
-                } catch (_: Exception) {
-                    // Mantiene el último estado si falla la red
-                }
-            }
-        }
-
-        private fun drawFrame() {
-            val holder: SurfaceHolder = surfaceHolder
-            var canvas: Canvas? = null
-            try {
-                canvas = holder.lockCanvas() ?: return
-                val w = canvas.width.toFloat()
-                val h = canvas.height.toFloat()
-                time += 0.05f
-
-                // Desplazamiento reforzado por inclinación del móvil (Parallax 3D)
-                val bgOffsetX = tiltX * 95f
-                val bgOffsetY = -tiltY * 75f
-                val fgOffsetX = -tiltX * 85f
-                val fgOffsetY = tiltY * 65f
-
-                val prefs = getSharedPreferences("fondo_clima_prefs", Context.MODE_PRIVATE)
-                val mode = prefs.getString("weather_mode", "auto") ?: "auto"
-
-                val activeCode: Int
-                val activeIsDay: Int
-                val activePrecip: Double
-
-                when (mode) {
-                    "sun" -> { activeCode = 0; activeIsDay = 1; activePrecip = 0.0 }
-                    "night" -> { activeCode = 0; activeIsDay = 0; activePrecip = 0.0 }
-                    "fog" -> { activeCode = 45; activeIsDay = 1; activePrecip = 0.0 }
-                    "drizzle" -> { activeCode = 51; activeIsDay = 1; activePrecip = 0.4 }
-                    "rain" -> { activeCode = 65; activeIsDay = 1; activePrecip = 5.0 }
-                    "storm" -> { activeCode = 95; activeIsDay = 0; activePrecip = 6.0 }
-                    "snow" -> { activeCode = 73; activeIsDay = 1; activePrecip = 0.0 }
-                    else -> { activeCode = weatherCode; activeIsDay = isDay; activePrecip = precipitation }
-                }
-
-                val isStorm = activeCode >= 95
-                val isRaining = activeCode in 51..67 || activeCode in 80..82 || isStorm || activePrecip > 0.0
-                val isSnowing = activeCode in 71..77 || activeCode in 85..86
-                val isFoggy = activeCode == 45 || activeCode == 48
-                val isCloudy = activeCode == 2 || activeCode == 3
-
-                // 1. Foto de fondo (con zoom extra 1.18 para Parallax 3D)
-                val bmp = backgroundBitmap
-                val bgMatrix = Matrix()
-                if (bmp != null) {
-                    val scale = maxOf(w / bmp.width, h / bmp.height) * 1.18f
-                    val dx = (w - bmp.width * scale) / 2f + bgOffsetX
-                    val dy = (h - bmp.height * scale) / 2f + bgOffsetY
-                    bgMatrix.setScale(scale, scale)
-                    bgMatrix.postTranslate(dx, dy)
-                    canvas.drawBitmap(bmp, bgMatrix, null)
-
-                    // Si llueve, oscurecemos sutilmente para efecto mojado
-                    if (isRaining && !isSnowing) {
-                        val wetTint = Paint().apply {
-                            color = Color.argb(42, 12, 24, 42)
-                        }
-                        canvas.drawRect(0f, 0f, w, h, wetTint)
-                    }
-                } else {
-                    canvas.drawColor(Color.parseColor("#1a1f2c"))
-                }
-
-                // 2. Filtro día / noche + Estrellas parpadeando
-                val tintPaint = Paint()
-                if (activeIsDay == 0) {
-                    tintPaint.color = Color.argb(120, 10, 20, 50)
-                    canvas.drawRect(0f, 0f, w, h, tintPaint)
-
-                    if (!isFoggy && !isStorm) {
-                        val starPaint = Paint().apply { isAntiAlias = true }
-                        for (s in stars) {
-                            val sx = s[0] * w + fgOffsetX * 0.4f
-                            val sy = s[1] * h + fgOffsetY * 0.4f
-                            val twinkle = (sin((time * s[4] + s[3]).toDouble()).toFloat() + 1f) * 0.5f
-                            val alpha = (70 + twinkle * 185).toInt().coerceIn(0, 255)
-                            starPaint.color = Color.argb(alpha, 235, 245, 255)
-                            canvas.drawCircle(sx, sy, s[2], starPaint)
-                        }
-                    }
-                } else if (activeCode == 0 || activeCode == 1) {
-                    val sunShader = RadialGradient(
-                        w * 0.85f + bgOffsetX * 0.5f, h * 0.12f + bgOffsetY * 0.5f, w * 0.7f,
-                        Color.argb(90, 255, 220, 120),
-                        Color.TRANSPARENT,
-                        Shader.TileMode.CLAMP
-                    )
-                    tintPaint.shader = sunShader
-                    canvas.drawRect(0f, 0f, w, h, tintPaint)
-                }
-
-                // 3. Nublado suave
-                if (isCloudy) {
-                    val cloudPaint = Paint().apply {
-                        color = Color.argb(45, 175, 185, 200)
-                    }
-                    canvas.drawRect(0f, 0f, w, h, cloudPaint)
-                }
-
-                // 4. Niebla 3D multicapa
-                if (isFoggy) {
-                    val baseFog = Paint().apply {
-                        color = Color.argb(35, 195, 205, 218)
-                    }
-                    canvas.drawRect(0f, 0f, w, h, baseFog)
-
-                    val bankPaint = Paint().apply { isAntiAlias = true }
-                    for (layer in 0..2) {
-                        val layerParallax = (layer + 1) * 0.6f
-                        for (b in fogBanks) {
-                            if (b[4].toInt() != layer) continue
-
-                            val cx = b[0] * w + fgOffsetX * layerParallax
-                            val cy = b[1] * h + fgOffsetY * layerParallax
-                            val r = b[2] * maxOf(w, h)
-
-                            val alpha = when (layer) {
-                                0 -> 55
-                                1 -> 90
-                                else -> 120
-                            }
-
-                            canvas.save()
-                            canvas.translate(cx, cy)
-                            canvas.scale(1.9f, 0.72f)
-                            bankPaint.shader = RadialGradient(
-                                0f, 0f, r,
-                                Color.argb(alpha, 232, 238, 246),
-                                Color.TRANSPARENT,
-                                Shader.TileMode.CLAMP
-                            )
-                            canvas.drawCircle(0f, 0f, r, bankPaint)
-                            canvas.restore()
-
-                            b[0] += b[3]
-                            if (b[0] > 1.55f) {
-                                b[0] = -0.55f
-                                b[1] = 0.10f + Random.nextFloat() * 0.85f
-                            }
-                        }
-                    }
-                }
-
-                // 5. Lluvia graduada + Salpicaduras inteligentes sobre la silueta + Gotas en el cristal
-                if (isRaining && !isSnowing) {
-                    val isHeavy = isStorm || activePrecip >= 4.0 || activeCode in listOf(65, 82)
-                    val (activeDrops, speedFactor) = when {
-                        isHeavy -> Pair(drops.size, 1.35f)
-                        activePrecip >= 1.0 || activeCode in listOf(61, 63, 80, 81) -> Pair(95, 1.0f)
-                        else -> Pair(45, 0.7f)
-                    }
-
-                    // 5a. Brillo húmedo sutil sobre la silueta de la moto / persona
-                    val mask = subjectMask
-                    if (bmp != null && mask != null) {
-                        val wetSheenPaint = Paint().apply {
-                            isAntiAlias = true
-                            alpha = 32
-                            colorFilter = PorterDuffColorFilter(
-                                Color.argb(255, 200, 230, 255),
-                                PorterDuff.Mode.SRC_IN
-                            )
-                        }
-                        val maskScale = maxOf(w / mask.width, h / mask.height) * 1.18f
-                        val mdx = (w - mask.width * maskScale) / 2f + bgOffsetX
-                        val mdy = (h - mask.height * maskScale) / 2f + bgOffsetY
-                        val maskMatrix = Matrix().apply {
-                            setScale(maskScale, maskScale)
-                            postTranslate(mdx, mdy)
-                        }
-                        canvas.drawBitmap(mask, maskMatrix, wetSheenPaint)
-                    }
-
-                    // 5b. Lluvia cayendo
-                    val rainPaint = Paint().apply {
-                        isAntiAlias = true
-                        strokeCap = Paint.Cap.ROUND
-                    }
-                    for (i in 0 until activeDrops) {
-                        val d = drops[i]
-                        val x = d[0] * w + fgOffsetX
-                        val y = d[1] * h + fgOffsetY
-                        val len = d[2]
-                        val stroke = d[3]
-
-                        val alpha = (140 + (stroke / 6f) * 95).toInt().coerceIn(0, 235)
-                        rainPaint.color = Color.argb(alpha, 215, 235, 255)
-                        rainPaint.strokeWidth = stroke
-
-                        canvas.drawLine(x, y, x - 6f, y + len, rainPaint)
-
-                        d[1] += (0.025f + (len / 1000f)) * speedFactor
-                        if (d[1] > 1.08f) {
-                            d[1] = -0.08f
-                            d[0] = Random.nextFloat()
-                        }
-                    }
-
-                    // 5c. Salpicaduras inteligentes sobre la silueta de la moto / persona
-                    val splashPaint = Paint().apply {
-                        isAntiAlias = true
-                        style = Paint.Style.STROKE
-                    }
-                    for (sp in splashes) {
-                        if (sp[2] <= 0f) {
-                            val spawnChance = if (isHeavy) 0.25f else 0.10f
-                            if (Random.nextFloat() < spawnChance) {
-                                val nx = Random.nextFloat()
-                                val ny = 0.20f + Random.nextFloat() * 0.78f
-                                if (isPointOnSubject(nx, ny)) {
-                                    sp[0] = nx
-                                    sp[1] = ny
-                                    sp[2] = 1.0f
-                                    sp[3] = 8f + Random.nextFloat() * 14f
-                                }
-                            }
-                        } else {
-                            val progress = 1f - sp[2]
-                            val radius = sp[3] * progress
-                            val sx = sp[0] * w + bgOffsetX
-                            val sy = sp[1] * h + bgOffsetY
-                            val alpha = (sp[2] * 185).toInt().coerceIn(0, 255)
-
-                            splashPaint.color = Color.argb(alpha, 225, 242, 255)
-                            splashPaint.strokeWidth = 2.2f * sp[2] + 0.8f
-                            // Anillo aplastado para simular impacto sobre superficie
-                            canvas.drawOval(
-                                sx - radius, sy - radius * 0.38f,
-                                sx + radius, sy + radius * 0.38f,
-                                splashPaint
-                            )
-
-                            sp[2] -= 0.09f
-                        }
-                    }
-
-                    // 5d. Gotas pegadas y resbalando por el cristal con brillo
-                    val activeGlassDrops = if (isHeavy) glassDrops.size else 14
-                    val glassBodyPaint = Paint().apply { isAntiAlias = true }
-                    val glassHighlightPaint = Paint().apply {
-                        isAntiAlias = true
-                        color = Color.argb(200, 255, 255, 255)
-                    }
-                    val trailPaint = Paint().apply {
-                        isAntiAlias = true
-                        strokeCap = Paint.Cap.ROUND
-                    }
-
-                    for (i in 0 until activeGlassDrops) {
-                        val g = glassDrops[i]
-                        val gx = g[0] * w + fgOffsetX * 0.35f
-                        val gy = g[1] * h + fgOffsetY * 0.35f
-                        val gr = g[2]
-
-                        // Estela húmeda fina
-                        trailPaint.color = Color.argb(50, 220, 240, 255)
-                        trailPaint.strokeWidth = gr * 0.75f
-                        canvas.drawLine(gx, gy - g[4], gx, gy, trailPaint)
-
-                        // Cuerpo translúcido de la gota
-                        glassBodyPaint.shader = RadialGradient(
-                            gx - gr * 0.2f, gy - gr * 0.2f, gr * 1.2f,
-                            Color.argb(95, 230, 245, 255),
-                            Color.argb(25, 10, 25, 45),
-                            Shader.TileMode.CLAMP
-                        )
-                        canvas.drawOval(
-                            gx - gr * 0.85f, gy - gr * 1.15f,
-                            gx + gr * 0.85f, gy + gr * 1.15f,
-                            glassBodyPaint
-                        )
-
-                        // Brillo blanco especular
-                        canvas.drawCircle(gx - gr * 0.28f, gy - gr * 0.38f, gr * 0.26f, glassHighlightPaint)
-
-                        g[1] += g[3] * speedFactor
-                        if (g[1] > 1.1f) {
-                            g[1] = -0.05f
-                            g[0] = Random.nextFloat()
-                        }
-                    }
-                }
-
-                // 6. Rayos / relámpagos en tormenta
-                if (isStorm) {
-                    if (lightningAlpha <= 0f && Random.nextFloat() < 0.015f) {
-                        lightningAlpha = 180f
-                    }
-                    if (lightningAlpha > 0f) {
-                        val flashPaint = Paint().apply {
-                            color = Color.argb(lightningAlpha.toInt(), 240, 248, 255)
-                        }
-                        canvas.drawRect(0f, 0f, w, h, flashPaint)
-                        lightningAlpha = (lightningAlpha - 25f).coerceAtLeast(0f)
-                    }
-                }
-
-                // 7. Nieve con balanceo lateral
-                if (isSnowing) {
-                    val snowPaint = Paint().apply {
-                        color = Color.argb(225, 255, 255, 255)
-                        isAntiAlias = true
-                    }
-                    for (s in snowflakes) {
-                        val x = s[0] * w + sin((time + s[3]).toDouble()).toFloat() * 14f + fgOffsetX
-                        val y = s[1] * h + fgOffsetY
-                        val r = s[2]
-                        canvas.drawCircle(x, y, r, snowPaint)
-
-                        s[1] += 0.004f + (r / 1800f)
-                        if (s[1] > 1.05f) {
-                            s[1] = -0.05f
-                            s[0] = Random.nextFloat()
-                        }
-                    }
-                }
-            } finally {
-                if (canvas != null) {
-                    holder.unlockCanvasAndPost(canvas)
-                }
-            }
-        }
-    }
-}
+                    val urlStr = "
