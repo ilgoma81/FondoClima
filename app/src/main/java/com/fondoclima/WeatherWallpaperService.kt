@@ -1,4 +1,4 @@
-package com.example.fondoclima // <-- Si tu paquete tiene otro nombre, deja tu primera línea original
+package com.fondoclima
 
 import android.content.Context
 import android.content.SharedPreferences
