@@ -36,6 +36,8 @@ class WeatherWallpaperService : WallpaperService() {
         private var visible = false
 
         private var backgroundBitmap: Bitmap? = null
+        private var cleanBackgroundBitmap: Bitmap? = null
+        private var subjectBitmapHD: Bitmap? = null
         private var subjectMask: Bitmap? = null
         private var lastPhotoModified = 0L
         private var isSegmenting = false
@@ -71,10 +73,9 @@ class WeatherWallpaperService : WallpaperService() {
         private var baseRoll = 0f
         private var hasBaseOrientation = false
 
-        // Cámara 3D para dar perspectiva real al inclinar
         private val camera3D = Camera()
 
-        // Hasta 180 gotas cayendo: [x, y, longitud, grosor]
+        // Hasta 180 gotas cayendo
         private val drops = List(180) {
             val depth = Random.nextFloat()
             floatArrayOf(
@@ -85,7 +86,7 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
-        // 28 gotas resbalando por el cristal: [x, y, radio, velocidad, longitud_estela]
+        // 28 gotas resbalando por el cristal
         private val glassDrops = List(28) {
             floatArrayOf(
                 Random.nextFloat(),
@@ -96,12 +97,12 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
-        // Salpicaduras inteligentes sobre la silueta: [x(0..1), y(0..1), vida(0..1), radioMax]
+        // Salpicaduras inteligentes sobre la silueta
         private val splashes = MutableList(35) {
             floatArrayOf(-1f, -1f, 0f, 10f)
         }
 
-        // Copos de nieve: [x, y, radio, fase_viento]
+        // Copos de nieve
         private val snowflakes = List(80) {
             floatArrayOf(
                 Random.nextFloat(),
@@ -111,7 +112,7 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
-        // Bancos de niebla en 3 capas (3D parallax): [x, y, radio, velocidad, capa]
+        // Bancos de niebla en 3 capas
         private val fogBanks = List(18) { i ->
             val layer = i % 3
             val speed = when (layer) {
@@ -223,36 +224,49 @@ class WeatherWallpaperService : WallpaperService() {
                     lastPhotoModified = modified
                     val bmp = BitmapFactory.decodeFile(file.absolutePath)
                     backgroundBitmap = bmp
+                    cleanBackgroundBitmap = null
+                    subjectBitmapHD = null
                     subjectMask = null
                     if (bmp != null) {
-                        detectSubject(bmp)
+                        detectSubjectAndBuildLayers(bmp)
                     }
                 }
             }
         }
 
-        private fun detectSubject(bmp: Bitmap) {
+        // Genera en segundo plano las 2 capas de la Escena Espacial:
+        // 1) Moto recortada en ALTA RESOLUCIÓN
+        // 2) Fondo limpio (sin la moto) para que no se duplique al inclinar
+        private fun detectSubjectAndBuildLayers(originalBmp: Bitmap) {
             if (isSegmenting) return
             isSegmenting = true
             try {
                 val maxSide = 720f
-                val ratio = minOf(maxSide / bmp.width, maxSide / bmp.height, 1f)
+                val ratio = minOf(maxSide / originalBmp.width, maxSide / originalBmp.height, 1f)
                 val scaledBmp = if (ratio < 1f) {
                     Bitmap.createScaledBitmap(
-                        bmp,
-                        (bmp.width * ratio).toInt().coerceAtLeast(1),
-                        (bmp.height * ratio).toInt().coerceAtLeast(1),
+                        originalBmp,
+                        (originalBmp.width * ratio).toInt().coerceAtLeast(1),
+                        (originalBmp.height * ratio).toInt().coerceAtLeast(1),
                         true
                     )
                 } else {
-                    bmp
+                    originalBmp
                 }
 
                 val image = InputImage.fromBitmap(scaledBmp, 0)
                 segmenter.process(image)
                     .addOnSuccessListener { result ->
-                        subjectMask = result.foregroundBitmap
-                        isSegmenting = false
+                        val mask = result.foregroundBitmap
+                        if (mask != null) {
+                            subjectMask = mask
+                            executor.execute {
+                                buildSpatialLayers(originalBmp, mask)
+                                isSegmenting = false
+                            }
+                        } else {
+                            isSegmenting = false
+                        }
                     }
                     .addOnFailureListener {
                         isSegmenting = false
@@ -260,6 +274,50 @@ class WeatherWallpaperService : WallpaperService() {
             } catch (_: Exception) {
                 isSegmenting = false
             }
+        }
+
+        private fun buildSpatialLayers(orig: Bitmap, lowResMask: Bitmap) {
+            val w = orig.width
+            val h = orig.height
+
+            // 1. Escalamos la máscara suavemente a la resolución original de tu foto
+            val maskHD = Bitmap.createScaledBitmap(lowResMask, w, h, true)
+
+            // 2. Recorte de tu moto en ALTA RESOLUCIÓN (nítido, sin píxeles)
+            val fg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val fgCanvas = Canvas(fg)
+            fgCanvas.drawBitmap(orig, 0f, 0f, null)
+            val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+            }
+            fgCanvas.drawBitmap(maskHD, 0f, 0f, cutPaint)
+
+            // 3. Fondo limpio: creamos una versión suave del fondo para rellenar detrás de la moto
+            val tinyW = (w / 14).coerceAtLeast(1)
+            val tinyH = (h / 14).coerceAtLeast(1)
+            val blurredSmall = Bitmap.createScaledBitmap(orig, tinyW, tinyH, true)
+            val blurredFull = Bitmap.createScaledBitmap(blurredSmall, w, h, true)
+
+            val bg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val bgCanvas = Canvas(bg)
+            // Base: la foto original
+            bgCanvas.drawBitmap(orig, 0f, 0f, null)
+
+            // Preparamos un parche desenfocado ligeramente expandido justo donde está la moto
+            val holeFill = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val holeCanvas = Canvas(holeFill)
+            holeCanvas.drawBitmap(blurredFull, 0f, 0f, null)
+            holeCanvas.drawBitmap(maskHD, 0f, 0f, cutPaint)
+            bgCanvas.drawBitmap(holeFill, 0f, 0f, null)
+
+            // Liberamos bitmaps temporales
+            maskHD.recycle()
+            blurredSmall.recycle()
+            blurredFull.recycle()
+            holeFill.recycle()
+
+            subjectBitmapHD = fg
+            cleanBackgroundBitmap = bg
         }
 
         private fun isPointOnSubject(nx: Float, ny: Float): Boolean {
@@ -336,10 +394,13 @@ class WeatherWallpaperService : WallpaperService() {
                 val h = canvas.height.toFloat()
                 time += 0.05f
 
-                val bgOffsetX = tiltX * 45f
-                val bgOffsetY = -tiltY * 35f
-                val fgOffsetX = -tiltX * 95f
-                val fgOffsetY = tiltY * 72f
+                // Desplazamientos suaves para la Escena Espacial en 2 capas
+                val bgOffsetX = tiltX * 28f
+                val bgOffsetY = -tiltY * 22f
+                val subjectOffsetX = -tiltX * 36f
+                val subjectOffsetY = tiltY * 28f
+                val fgOffsetX = -tiltX * 70f
+                val fgOffsetY = tiltY * 52f
 
                 val prefs = getSharedPreferences("fondo_clima_prefs", Context.MODE_PRIVATE)
                 val mode = prefs.getString("weather_mode", "auto") ?: "auto"
@@ -367,19 +428,22 @@ class WeatherWallpaperService : WallpaperService() {
 
                 val camMatrix = Matrix()
                 camera3D.save()
-                camera3D.rotateY(-tiltX * 5.5f)
-                camera3D.rotateX(-tiltY * 4.5f)
+                camera3D.rotateY(-tiltX * 4.5f)
+                camera3D.rotateX(-tiltY * 3.5f)
                 camera3D.getMatrix(camMatrix)
                 camera3D.restore()
                 camMatrix.preTranslate(-w / 2f, -h / 2f)
                 camMatrix.postTranslate(w / 2f, h / 2f)
 
-                // 1. Capa de fondo (con perspectiva 3D, sin duplicar la moto)
                 val bmp = backgroundBitmap
-                if (bmp != null) {
-                    val scale = maxOf(w / bmp.width, h / bmp.height) * 1.18f
-                    val dx = (w - bmp.width * scale) / 2f + bgOffsetX
-                    val dy = (h - bmp.height * scale) / 2f + bgOffsetY
+                val cleanBg = cleanBackgroundBitmap ?: bmp
+                val fgSubject = subjectBitmapHD
+
+                // 1. Capa de fondo limpio (con perspectiva 3D)
+                if (cleanBg != null) {
+                    val scale = maxOf(w / cleanBg.width, h / cleanBg.height) * 1.15f
+                    val dx = (w - cleanBg.width * scale) / 2f + bgOffsetX
+                    val dy = (h - cleanBg.height * scale) / 2f + bgOffsetY
 
                     canvas.save()
                     canvas.concat(camMatrix)
@@ -387,12 +451,12 @@ class WeatherWallpaperService : WallpaperService() {
                         setScale(scale, scale)
                         postTranslate(dx, dy)
                     }
-                    canvas.drawBitmap(bmp, bgMatrix, null)
+                    canvas.drawBitmap(cleanBg, bgMatrix, null)
                     canvas.restore()
 
                     if (isRaining && !isSnowing) {
                         val wetTint = Paint().apply {
-                            color = Color.argb(42, 12, 24, 42)
+                            color = Color.argb(40, 12, 24, 42)
                         }
                         canvas.drawRect(0f, 0f, w, h, wetTint)
                     }
@@ -442,28 +506,29 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawRect(0f, 0f, w, h, cloudPaint)
                 }
 
-                // 4. Solo brillo húmedo sobre la silueta (misma posición exacta que el fondo)
-                val mask = subjectMask
-                if (bmp != null && mask != null && isRaining && !isSnowing) {
-                    val maskScale = maxOf(w / mask.width, h / mask.height) * 1.18f
-                    val mdx = (w - mask.width * maskScale) / 2f + bgOffsetX
-                    val mdy = (h - mask.height * maskScale) / 2f + bgOffsetY
+                // 4. Capa del sujeto/moto en ALTA RESOLUCIÓN flotando delante (Escena Espacial)
+                if (fgSubject != null) {
+                    val fgScale = maxOf(w / fgSubject.width, h / fgSubject.height) * 1.19f
+                    val fdx = (w - fgSubject.width * fgScale) / 2f + subjectOffsetX
+                    val fdy = (h - fgSubject.height * fgScale) / 2f + subjectOffsetY
                     val subjectMatrix = Matrix().apply {
-                        setScale(maskScale, maskScale)
-                        postTranslate(mdx, mdy)
+                        setScale(fgScale, fgScale)
+                        postTranslate(fdx, fdy)
                     }
-                    val wetSheenPaint = Paint().apply {
-                        isAntiAlias = true
-                        alpha = 32
-                        colorFilter = PorterDuffColorFilter(
-                            Color.argb(255, 200, 230, 255),
-                            PorterDuff.Mode.SRC_IN
-                        )
+                    canvas.drawBitmap(fgSubject, subjectMatrix, null)
+
+                    // Brillo húmedo sutil sobre la moto cuando llueve
+                    if (isRaining && !isSnowing) {
+                        val wetSheenPaint = Paint().apply {
+                            isAntiAlias = true
+                            alpha = 32
+                            colorFilter = PorterDuffColorFilter(
+                                Color.argb(255, 200, 230, 255),
+                                PorterDuff.Mode.SRC_IN
+                            )
+                        }
+                        canvas.drawBitmap(fgSubject, subjectMatrix, wetSheenPaint)
                     }
-                    canvas.save()
-                    canvas.concat(camMatrix)
-                    canvas.drawBitmap(mask, subjectMatrix, wetSheenPaint)
-                    canvas.restore()
                 }
 
                 // 5. Niebla 3D multicapa
@@ -563,8 +628,8 @@ class WeatherWallpaperService : WallpaperService() {
                         } else {
                             val progress = 1f - sp[2]
                             val radius = sp[3] * progress
-                            val sx = sp[0] * w + bgOffsetX
-                            val sy = sp[1] * h + bgOffsetY
+                            val sx = sp[0] * w + (if (fgSubject != null) subjectOffsetX else bgOffsetX)
+                            val sy = sp[1] * h + (if (fgSubject != null) subjectOffsetY else bgOffsetY)
                             val alpha = (sp[2] * 185).toInt().coerceIn(0, 255)
 
                             splashPaint.color = Color.argb(alpha, 225, 242, 255)
