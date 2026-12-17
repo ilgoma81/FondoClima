@@ -1,43 +1,60 @@
 package com.fondoclima
 
+import android.Manifest
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
-import android.net.Uri
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.widget.Button
-import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import java.io.File
-import java.io.FileOutputStream
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var tvStatus: TextView
-
-    private val pickImageLauncher = registerForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
+    private val pickImage = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            saveImageLocally(uri)
-            tvStatus.text = "¡Foto guardada! Ahora pulsa el paso 2."
+            contentResolver.openInputStream(uri)?.use { input ->
+                val outFile = File(filesDir, "wallpaper_photo.jpg")
+                outFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
         }
     }
+
+    private val requestLocationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ -> }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        tvStatus = findViewById(R.id.tvStatus)
-        val btnPickImage = findViewById<Button>(R.id.btnPickImage)
-        val btnSetWallpaper = findViewById<Button>(R.id.btnSetWallpaper)
+        // Pedir permiso de ubicación si aún no está concedido
+        val fineGranted = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
 
-        btnPickImage.setOnClickListener {
-            pickImageLauncher.launch("image/*")
+        if (!fineGranted && !coarseGranted) {
+            requestLocationPermission.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
         }
 
-        btnSetWallpaper.setOnClickListener {
+        findViewById<Button>(R.id.btnPickPhoto).setOnClickListener {
+            pickImage.launch("image/*")
+        }
+
+        findViewById<Button>(R.id.btnSetWallpaper).setOnClickListener {
             val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
                 putExtra(
                     WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
@@ -45,15 +62,6 @@ class MainActivity : AppCompatActivity() {
                 )
             }
             startActivity(intent)
-        }
-    }
-
-    private fun saveImageLocally(uri: Uri) {
-        val file = File(filesDir, "wallpaper_photo.jpg")
-        contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(file).use { output ->
-                input.copyTo(output)
-            }
         }
     }
 }
