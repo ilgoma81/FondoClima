@@ -338,8 +338,6 @@ class WeatherWallpaperService : WallpaperService() {
 
                 val bgOffsetX = tiltX * 45f
                 val bgOffsetY = -tiltY * 35f
-                val subjectOffsetX = -tiltX * 55f
-                val subjectOffsetY = tiltY * 42f
                 val fgOffsetX = -tiltX * 95f
                 val fgOffsetY = tiltY * 72f
 
@@ -367,21 +365,21 @@ class WeatherWallpaperService : WallpaperService() {
                 val isFoggy = activeCode == 45 || activeCode == 48
                 val isCloudy = activeCode == 2 || activeCode == 3
 
-                // 1. Capa de fondo (con perspectiva 3D)
+                val camMatrix = Matrix()
+                camera3D.save()
+                camera3D.rotateY(-tiltX * 5.5f)
+                camera3D.rotateX(-tiltY * 4.5f)
+                camera3D.getMatrix(camMatrix)
+                camera3D.restore()
+                camMatrix.preTranslate(-w / 2f, -h / 2f)
+                camMatrix.postTranslate(w / 2f, h / 2f)
+
+                // 1. Capa de fondo (con perspectiva 3D, sin duplicar la moto)
                 val bmp = backgroundBitmap
                 if (bmp != null) {
                     val scale = maxOf(w / bmp.width, h / bmp.height) * 1.18f
                     val dx = (w - bmp.width * scale) / 2f + bgOffsetX
                     val dy = (h - bmp.height * scale) / 2f + bgOffsetY
-
-                    val camMatrix = Matrix()
-                    camera3D.save()
-                    camera3D.rotateY(-tiltX * 5.5f)
-                    camera3D.rotateX(-tiltY * 4.5f)
-                    camera3D.getMatrix(camMatrix)
-                    camera3D.restore()
-                    camMatrix.preTranslate(-w / 2f, -h / 2f)
-                    camMatrix.postTranslate(w / 2f, h / 2f)
 
                     canvas.save()
                     canvas.concat(camMatrix)
@@ -444,7 +442,7 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawRect(0f, 0f, w, h, cloudPaint)
                 }
 
-                // 4. Solo brillo húmedo sobre la silueta (misma posición exacta que el fondo para NO duplicar la moto)
+                // 4. Solo brillo húmedo sobre la silueta (misma posición exacta que el fondo)
                 val mask = subjectMask
                 if (bmp != null && mask != null && isRaining && !isSnowing) {
                     val maskScale = maxOf(w / mask.width, h / mask.height) * 1.18f
@@ -467,7 +465,6 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawBitmap(mask, subjectMatrix, wetSheenPaint)
                     canvas.restore()
                 }
-
 
                 // 5. Niebla 3D multicapa
                 if (isFoggy) {
@@ -566,8 +563,8 @@ class WeatherWallpaperService : WallpaperService() {
                         } else {
                             val progress = 1f - sp[2]
                             val radius = sp[3] * progress
-                            val sx = sp[0] * w + subjectOffsetX
-                            val sy = sp[1] * h + subjectOffsetY
+                            val sx = sp[0] * w + bgOffsetX
+                            val sy = sp[1] * h + bgOffsetY
                             val alpha = (sp[2] * 185).toInt().coerceIn(0, 255)
 
                             splashPaint.color = Color.argb(alpha, 225, 242, 255)
