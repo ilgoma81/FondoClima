@@ -55,7 +55,7 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
-                // Bancos de niebla en 3 capas (3D parallax): [x, y, radio, velocidad, capa(0=lejos,1=medio,2=cerca)]
+        // Bancos de niebla en 3 capas (3D parallax): [x, y, radio, velocidad, capa(0=lejos,1=medio,2=cerca)]
         private val fogBanks = List(18) { i ->
             val layer = i % 3 // Reparte en 3 profundidades
             val speed = when (layer) {
@@ -75,8 +75,6 @@ class WeatherWallpaperService : WallpaperService() {
                 speed,
                 layer.toFloat()
             )
-        }
-
         }
 
         private var lightningAlpha = 0f
@@ -246,7 +244,7 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawRect(0f, 0f, w, h, cloudPaint)
                 }
 
-                                // 4. Niebla 3D multicapa (efecto parallax con nubes alargadas)
+                // 4. Niebla 3D multicapa (efecto parallax con nubes alargadas)
                 if (isFoggy) {
                     val baseFog = Paint().apply {
                         color = Color.argb(35, 195, 205, 218)
@@ -287,10 +285,6 @@ class WeatherWallpaperService : WallpaperService() {
                                 b[0] = -0.55f
                                 b[1] = 0.10f + Random.nextFloat() * 0.85f
                             }
-                        }
-                    }
-                }
-
                         }
                     }
                 }
