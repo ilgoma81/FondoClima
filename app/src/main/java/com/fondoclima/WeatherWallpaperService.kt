@@ -10,6 +10,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import kotlin.math.sin
 import kotlin.random.Random
 
 class WeatherWallpaperService : WallpaperService() {
@@ -24,17 +25,48 @@ class WeatherWallpaperService : WallpaperService() {
         private var backgroundBitmap: Bitmap? = null
         private var weatherCode = 0
         private var isDay = 1
+        private var precipitation = 0.0
         private var lastFetch = 0L
 
-        private val drops = List(90) {
-            floatArrayOf(Random.nextFloat(), Random.nextFloat(), 12f + Random.nextFloat() * 18f)
+        // Hasta 180 gotas: [x, y, longitud, grosor]
+        private val drops = List(180) {
+            val depth = Random.nextFloat() // 0 = lejos, 1 = cerca
+            floatArrayOf(
+                Random.nextFloat(),
+                Random.nextFloat(),
+                26f + depth * 44f,
+                2.5f + depth * 3.5f
+            )
         }
+
+        // Copos de nieve: [x, y, radio, fase_viento]
+        private val snowflakes = List(80) {
+            floatArrayOf(
+                Random.nextFloat(),
+                Random.nextFloat(),
+                3.5f + Random.nextFloat() * 5.5f,
+                Random.nextFloat() * 6.28f
+            )
+        }
+
+        // Bancos de niebla en movimiento: [x, y, radio, velocidad]
+        private val fogBanks = List(12) {
+            floatArrayOf(
+                Random.nextFloat(),
+                0.15f + Random.nextFloat() * 0.8f,
+                0.28f + Random.nextFloat() * 0.25f,
+                0.0008f + Random.nextFloat() * 0.0014f
+            )
+        }
+
+        private var lightningAlpha = 0f
+        private var time = 0f
 
         private val drawRunnable = object : Runnable {
             override fun run() {
                 drawFrame()
                 if (visible) {
-                    handler.postDelayed(this, 33) // ~30 FPS para ahorrar batería
+                    handler.postDelayed(this, 33) // ~30 FPS
                 }
             }
         }
@@ -70,8 +102,7 @@ class WeatherWallpaperService : WallpaperService() {
 
             executor.execute {
                 try {
-                    // Coordenadas por defecto (Elche).
-                    val urlStr = "https://api.open-meteo.com/v1/forecast?latitude=38.2622&longitude=-0.7011&current=weather_code,is_day"
+                    val urlStr = "https://api.open-meteo.com/v1/forecast?latitude=38.2622&longitude=-0.7011&current=weather_code,is_day,precipitation"
                     val conn = URL(urlStr).openConnection() as HttpURLConnection
                     conn.connectTimeout = 5000
                     conn.readTimeout = 5000
@@ -79,8 +110,9 @@ class WeatherWallpaperService : WallpaperService() {
                     val current = JSONObject(response).getJSONObject("current")
                     weatherCode = current.getInt("weather_code")
                     isDay = current.getInt("is_day")
+                    precipitation = current.optDouble("precipitation", 0.0)
                 } catch (_: Exception) {
-                    // Si no hay internet, mantiene el último estado
+                    // Mantiene el último estado si falla la red
                 }
             }
         }
@@ -92,8 +124,9 @@ class WeatherWallpaperService : WallpaperService() {
                 canvas = holder.lockCanvas() ?: return
                 val w = canvas.width.toFloat()
                 val h = canvas.height.toFloat()
+                time += 0.05f
 
-                // 1. Dibujar foto de fondo escalada para llenar la pantalla
+                // 1. Foto de fondo
                 val bmp = backgroundBitmap
                 if (bmp != null) {
                     val scale = maxOf(w / bmp.width, h / bmp.height)
@@ -111,10 +144,9 @@ class WeatherWallpaperService : WallpaperService() {
                 // 2. Filtro día / noche
                 val tintPaint = Paint()
                 if (isDay == 0) {
-                    tintPaint.color = Color.argb(120, 10, 20, 50) // Tono nocturno azulado
+                    tintPaint.color = Color.argb(120, 10, 20, 50)
                     canvas.drawRect(0f, 0f, w, h, tintPaint)
                 } else if (weatherCode == 0 || weatherCode == 1) {
-                    // Resplandor solar sutil arriba a la derecha
                     val sunShader = RadialGradient(
                         w * 0.85f, h * 0.12f, w * 0.7f,
                         Color.argb(90, 255, 220, 120),
@@ -125,34 +157,115 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawRect(0f, 0f, w, h, tintPaint)
                 }
 
-                // 3. Efecto de lluvia / tormenta (códigos WMO 51-67, 80-82, 95-99)
-                val isRaining = weatherCode in 51..67 || weatherCode in 80..82 || weatherCode >= 95
-                if (isRaining) {
-                    val rainPaint = Paint().apply {
-                        color = Color.argb(170, 200, 220, 255)
-                        strokeWidth = 3f
-                        isAntiAlias = true
+                val isStorm = weatherCode >= 95
+                val isRaining = weatherCode in 51..67 || weatherCode in 80..82 || isStorm || precipitation > 0.0
+                val isSnowing = weatherCode in 71..77 || weatherCode in 85..86
+                val isFoggy = weatherCode == 45 || weatherCode == 48
+                val isCloudy = weatherCode == 2 || weatherCode == 3
+
+                // 3. Nublado suave (separado de la niebla)
+                if (isCloudy) {
+                    val cloudPaint = Paint().apply {
+                        color = Color.argb(45, 175, 185, 200)
                     }
-                    for (d in drops) {
+                    canvas.drawRect(0f, 0f, w, h, cloudPaint)
+                }
+
+                // 4. Niebla densa en movimiento
+                if (isFoggy) {
+                    // Velo base de bruma
+                    val baseFog = Paint().apply {
+                        color = Color.argb(85, 205, 212, 220)
+                    }
+                    canvas.drawRect(0f, 0f, w, h, baseFog)
+
+                    // Bancos de niebla desplazándose lateralmente
+                    val bankPaint = Paint().apply { isAntiAlias = true }
+                    for (b in fogBanks) {
+                        val cx = b[0] * w
+                        val cy = b[1] * h
+                        val radius = b[2] * maxOf(w, h)
+                        bankPaint.shader = RadialGradient(
+                            cx, cy, radius,
+                            Color.argb(75, 230, 235, 240),
+                            Color.TRANSPARENT,
+                            Shader.TileMode.CLAMP
+                        )
+                        canvas.drawCircle(cx, cy, radius, bankPaint)
+
+                        b[0] += b[3]
+                        if (b[0] > 1.4f) {
+                            b[0] = -0.4f
+                            b[1] = 0.15f + Random.nextFloat() * 0.8f
+                        }
+                    }
+                }
+
+                // 5. Lluvia graduada según intensidad real (mm/h y código)
+                if (isRaining && !isSnowing) {
+                    val (activeDrops, speedFactor) = when {
+                        isStorm || precipitation >= 4.0 || weatherCode in listOf(65, 82) -> Pair(drops.size, 1.35f) // Muy fuerte
+                        precipitation >= 1.0 || weatherCode in listOf(61, 63, 80, 81) -> Pair(95, 1.0f)            // Moderada
+                        else -> Pair(45, 0.7f)                                                                     // Poca / llovizna
+                    }
+
+                    val rainPaint = Paint().apply {
+                        isAntiAlias = true
+                        strokeCap = Paint.Cap.ROUND
+                    }
+                    for (i in 0 until activeDrops) {
+                        val d = drops[i]
                         val x = d[0] * w
                         val y = d[1] * h
                         val len = d[2]
-                        canvas.drawLine(x, y, x - 3f, y + len, rainPaint)
-                        d[1] += 0.022f + (len / 1200f)
-                        if (d[1] > 1.05f) {
-                            d[1] = -0.05f
+                        val stroke = d[3]
+
+                        val alpha = (140 + (stroke / 6f) * 95).toInt().coerceIn(0, 235)
+                        rainPaint.color = Color.argb(alpha, 215, 235, 255)
+                        rainPaint.strokeWidth = stroke
+
+                        canvas.drawLine(x, y, x - 6f, y + len, rainPaint)
+
+                        d[1] += (0.025f + (len / 1000f)) * speedFactor
+                        if (d[1] > 1.08f) {
+                            d[1] = -0.08f
                             d[0] = Random.nextFloat()
                         }
                     }
                 }
 
-                // 4. Efecto nublado / niebla (códigos WMO 2, 3, 45, 48)
-                val isCloudy = weatherCode in listOf(2, 3, 45, 48)
-                if (isCloudy) {
-                    val fogPaint = Paint().apply {
-                        color = Color.argb(55, 180, 190, 205)
+                // 6. Rayos / relámpagos en tormenta
+                if (isStorm) {
+                    if (lightningAlpha <= 0f && Random.nextFloat() < 0.015f) {
+                        lightningAlpha = 180f
                     }
-                    canvas.drawRect(0f, 0f, w, h, fogPaint)
+                    if (lightningAlpha > 0f) {
+                        val flashPaint = Paint().apply {
+                            color = Color.argb(lightningAlpha.toInt(), 240, 248, 255)
+                        }
+                        canvas.drawRect(0f, 0f, w, h, flashPaint)
+                        lightningAlpha = (lightningAlpha - 25f).coerceAtLeast(0f)
+                    }
+                }
+
+                // 7. Nieve con balanceo lateral
+                if (isSnowing) {
+                    val snowPaint = Paint().apply {
+                        color = Color.argb(225, 255, 255, 255)
+                        isAntiAlias = true
+                    }
+                    for (s in snowflakes) {
+                        val x = s[0] * w + sin((time + s[3]).toDouble()).toFloat() * 14f
+                        val y = s[1] * h
+                        val r = s[2]
+                        canvas.drawCircle(x, y, r, snowPaint)
+
+                        s[1] += 0.004f + (r / 1800f)
+                        if (s[1] > 1.05f) {
+                            s[1] = -0.05f
+                            s[0] = Random.nextFloat()
+                        }
+                    }
                 }
             } finally {
                 if (canvas != null) {
