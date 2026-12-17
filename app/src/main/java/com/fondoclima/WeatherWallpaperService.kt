@@ -527,7 +527,7 @@ class WeatherWallpaperService : WallpaperService() {
                         // Luna y estrellas más visibles sobre el cielo oscuro
                         if (!isFoggy && !isStorm) {
                             val moonX = w * 0.78f + bgOffsetX * 0.35f
-                            val moonY = h * 0.16f + bgOffsetY * 0.35f
+                            val moonY = h * 0.34f + bgOffsetY * 0.35f
                             val moonHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                 shader = RadialGradient(
                                     moonX, moonY, w * 0.25f,
