@@ -11,6 +11,8 @@
         android:label="Fondo Clima"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.DayNight.DarkActionBar">
+        android:icon="@drawable/ic_launcher_clima"
+        android:roundIcon="@drawable/ic_launcher_clima"
 
         <activity
             android:name=".MainActivity"
