@@ -50,7 +50,7 @@ class WeatherWallpaperService : WallpaperService() {
         private var precipitation = 0.0
         private var lastFetch = 0L
 
-        // Shader espacial AGSL (para Android 13+)
+        // Shader espacial AGSL (para Android 13+) con zoom corregido a 1.02
         private var depthRuntimeShader: Any? = null
         private val depthShaderCode = """
             uniform shader uImage;
@@ -60,7 +60,7 @@ class WeatherWallpaperService : WallpaperService() {
             uniform float2 uImageSize;
 
             half4 main(float2 fragCoord) {
-                float scale = max(uResolution.x / uImageSize.x, uResolution.y / uImageSize.y) * 1.08;
+                float scale = max(uResolution.x / uImageSize.x, uResolution.y / uImageSize.y) * 1.02;
                 float2 scaledSize = uImageSize * scale;
                 float2 origin = (uResolution - scaledSize) * 0.5;
                 float2 imgCoord = (fragCoord - origin) / scale;
@@ -75,7 +75,7 @@ class WeatherWallpaperService : WallpaperService() {
             }
         """.trimIndent()
 
-        // Segmentador inteligente ML Kit (solo para salpicaduras y brillo húmedo, NO para recortar)
+        // Segmentador inteligente ML Kit (solo para salpicaduras, brillo húmedo y realce nocturno)
         private val segmenter by lazy {
             val options = SubjectSegmenterOptions.Builder()
                 .enableForegroundBitmap()
@@ -458,7 +458,7 @@ class WeatherWallpaperService : WallpaperService() {
                 val bmp = backgroundBitmap
                 val depth = depthBitmap
 
-                // 1. Foto principal con Shader Espacial (hardware canvas) o respaldo limpio con cámara 3D
+                // 1. Foto principal con Shader Espacial (hardware canvas) o respaldo limpio con zoom 1.04f
                 if (bmp != null) {
                     var usedShader = false
                     if (depth != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -471,7 +471,7 @@ class WeatherWallpaperService : WallpaperService() {
                     }
 
                     if (!usedShader) {
-                        val scale = maxOf(w / bmp.width, h / bmp.height) * 1.15f
+                        val scale = maxOf(w / bmp.width, h / bmp.height) * 1.04f
                         val dx = (w - bmp.width * scale) / 2f + bgOffsetX
                         val dy = (h - bmp.height * scale) / 2f + bgOffsetY
 
@@ -495,7 +495,7 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawColor(Color.parseColor("#1a1f2c"))
                 }
 
-                // 2. Atmósfera dinámica según hora del día (amanecer, día, atardecer, noche)
+                // 2. Atmósfera dinámica según hora del día (amanecer, día, atardecer, noche cerrada)
                 val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
                 val isSunrise = activeIsDay == 1 && hour in 6..8
                 val isSunset = activeIsDay == 1 && hour in 18..20
@@ -503,33 +503,61 @@ class WeatherWallpaperService : WallpaperService() {
                 val tintPaint = Paint()
                 when {
                     activeIsDay == 0 -> {
+                        // Noche cerrada real (cielo muy oscuro, montañas oscuras)
                         tintPaint.shader = LinearGradient(
                             0f, 0f, 0f, h,
                             intArrayOf(
-                                Color.argb(175, 5, 10, 28),
-                                Color.argb(125, 12, 22, 48),
-                                Color.argb(65, 18, 28, 52)
+                                Color.argb(235, 3, 6, 18),
+                                Color.argb(215, 6, 12, 30),
+                                Color.argb(175, 10, 16, 36)
                             ),
-                            floatArrayOf(0f, 0.45f, 1f),
+                            floatArrayOf(0f, 0.50f, 1f),
                             Shader.TileMode.CLAMP
                         )
                         canvas.drawRect(0f, 0f, w, h, tintPaint)
 
+                        // Resaltar la moto de noche con la máscara para que no se pierda
+                        val mask = subjectMask
+                        if (bmp != null && mask != null) {
+                            val maskScale = maxOf(w / mask.width, h / mask.height) * 1.04f
+                            val mdx = (w - mask.width * maskScale) / 2f + bgOffsetX
+                            val mdy = (h - mask.height * maskScale) / 2f + bgOffsetY
+                            val subjectMatrix = Matrix().apply {
+                                setScale(maskScale, maskScale)
+                                postTranslate(mdx, mdy)
+                            }
+                            val bikeHighlight = Paint().apply {
+                                isAntiAlias = true
+                                alpha = 95
+                                colorFilter = PorterDuffColorFilter(
+                                    Color.argb(255, 220, 232, 255),
+                                    PorterDuff.Mode.SRC_IN
+                                )
+                            }
+                            canvas.save()
+                            if (depth == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                canvas.concat(camMatrix)
+                            }
+                            canvas.drawBitmap(mask, subjectMatrix, bikeHighlight)
+                            canvas.restore()
+                        }
+
+                        // Luna y estrellas más visibles sobre el cielo oscuro
                         if (!isFoggy && !isStorm) {
                             val moonX = w * 0.78f + bgOffsetX * 0.35f
                             val moonY = h * 0.16f + bgOffsetY * 0.35f
                             val moonHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                 shader = RadialGradient(
-                                    moonX, moonY, w * 0.22f,
-                                    Color.argb(65, 210, 228, 255),
+                                    moonX, moonY, w * 0.25f,
+                                    Color.argb(95, 200, 225, 255),
                                     Color.TRANSPARENT,
                                     Shader.TileMode.CLAMP
                                 )
                             }
-                            canvas.drawCircle(moonX, moonY, w * 0.22f, moonHalo)
+                            canvas.drawCircle(moonX, moonY, w * 0.25f, moonHalo)
 
                             val moonCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = Color.argb(215, 238, 244, 255)
+                                color = Color.argb(245, 245, 250, 255)
                             }
                             canvas.drawCircle(moonX, moonY, w * 0.048f, moonCore)
 
@@ -541,10 +569,10 @@ class WeatherWallpaperService : WallpaperService() {
                                 val sy = s[1] * h + fgOffsetY * 0.25f
                                 val horizonFade = (1f - ((s[1] - 0.22f) / 0.16f).coerceIn(0f, 1f))
                                 val twinkle = (sin((time * s[4] + s[3]).toDouble()).toFloat() + 1f) * 0.5f
-                                val alpha = ((40 + twinkle * 190) * horizonFade).toInt().coerceIn(0, 255)
+                                val alpha = ((75 + twinkle * 180) * horizonFade).toInt().coerceIn(0, 255)
 
                                 if (alpha > 8) {
-                                    starPaint.color = Color.argb(alpha, 235, 244, 255)
+                                    starPaint.color = Color.argb(alpha, 240, 248, 255)
                                     canvas.drawCircle(sx, sy, s[2], starPaint)
                                 }
                             }
@@ -599,10 +627,10 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawRect(0f, 0f, w, h, cloudPaint)
                 }
 
-                // 4. Brillo húmedo sutil solo sobre la silueta de la moto cuando llueve (sin duplicar la imagen)
+                // 4. Brillo húmedo sutil solo sobre la silueta de la moto cuando llueve (zoom 1.04f)
                 val mask = subjectMask
                 if (bmp != null && mask != null && isRaining && !isSnowing) {
-                    val maskScale = maxOf(w / mask.width, h / mask.height) * 1.15f
+                    val maskScale = maxOf(w / mask.width, h / mask.height) * 1.04f
                     val mdx = (w - mask.width * maskScale) / 2f + bgOffsetX
                     val mdy = (h - mask.height * maskScale) / 2f + bgOffsetY
                     val subjectMatrix = Matrix().apply {
