@@ -1,10 +1,16 @@
 package com.fondoclima
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.*
+import android.location.Location
+import android.location.LocationManager
 import android.os.Handler
 import android.os.Looper
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
+import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -95,6 +101,42 @@ class WeatherWallpaperService : WallpaperService() {
             }
         }
 
+        private fun getCoordinates(): Pair<Double, Double> {
+            // Coordenadas por defecto (Elche) si no hay permiso o señal
+            val defaultCoords = Pair(38.2622, -0.7011)
+            val fineGranted = ContextCompat.checkSelfPermission(
+                this@WeatherWallpaperService, Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            val coarseGranted = ContextCompat.checkSelfPermission(
+                this@WeatherWallpaperService, Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+
+            if (!fineGranted && !coarseGranted) return defaultCoords
+
+            return try {
+                val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                val providers = listOf(
+                    LocationManager.GPS_PROVIDER,
+                    LocationManager.NETWORK_PROVIDER,
+                    LocationManager.PASSIVE_PROVIDER
+                )
+                var bestLocation: Location? = null
+                for (provider in providers) {
+                    val loc = lm.getLastKnownLocation(provider) ?: continue
+                    if (bestLocation == null || loc.time > bestLocation.time) {
+                        bestLocation = loc
+                    }
+                }
+                if (bestLocation != null) {
+                    Pair(bestLocation.latitude, bestLocation.longitude)
+                } else {
+                    defaultCoords
+                }
+            } catch (_: SecurityException) {
+                defaultCoords
+            }
+        }
+
         private fun fetchWeatherIfNeeded() {
             val now = System.currentTimeMillis()
             if (now - lastFetch < 30 * 60 * 1000) return // Actualizar cada 30 min
@@ -102,7 +144,8 @@ class WeatherWallpaperService : WallpaperService() {
 
             executor.execute {
                 try {
-                    val urlStr = "https://api.open-meteo.com/v1/forecast?latitude=38.2622&longitude=-0.7011&current=weather_code,is_day,precipitation"
+                    val (lat, lon) = getCoordinates()
+                    val urlStr = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=weather_code,is_day,precipitation"
                     val conn = URL(urlStr).openConnection() as HttpURLConnection
                     conn.connectTimeout = 5000
                     conn.readTimeout = 5000
@@ -163,7 +206,7 @@ class WeatherWallpaperService : WallpaperService() {
                 val isFoggy = weatherCode == 45 || weatherCode == 48
                 val isCloudy = weatherCode == 2 || weatherCode == 3
 
-                // 3. Nublado suave (separado de la niebla)
+                // 3. Nublado suave
                 if (isCloudy) {
                     val cloudPaint = Paint().apply {
                         color = Color.argb(45, 175, 185, 200)
@@ -173,13 +216,11 @@ class WeatherWallpaperService : WallpaperService() {
 
                 // 4. Niebla densa en movimiento
                 if (isFoggy) {
-                    // Velo base de bruma
                     val baseFog = Paint().apply {
                         color = Color.argb(85, 205, 212, 220)
                     }
                     canvas.drawRect(0f, 0f, w, h, baseFog)
 
-                    // Bancos de niebla desplazándose lateralmente
                     val bankPaint = Paint().apply { isAntiAlias = true }
                     for (b in fogBanks) {
                         val cx = b[0] * w
@@ -201,12 +242,12 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 5. Lluvia graduada según intensidad real (mm/h y código)
+                // 5. Lluvia graduada según intensidad real
                 if (isRaining && !isSnowing) {
                     val (activeDrops, speedFactor) = when {
-                        isStorm || precipitation >= 4.0 || weatherCode in listOf(65, 82) -> Pair(drops.size, 1.35f) // Muy fuerte
-                        precipitation >= 1.0 || weatherCode in listOf(61, 63, 80, 81) -> Pair(95, 1.0f)            // Moderada
-                        else -> Pair(45, 0.7f)                                                                     // Poca / llovizna
+                        isStorm || precipitation >= 4.0 || weatherCode in listOf(65, 82) -> Pair(drops.size, 1.35f)
+                        precipitation >= 1.0 || weatherCode in listOf(61, 63, 80, 81) -> Pair(95, 1.0f)
+                        else -> Pair(45, 0.7f)
                     }
 
                     val rainPaint = Paint().apply {
