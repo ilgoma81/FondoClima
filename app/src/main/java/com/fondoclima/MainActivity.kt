@@ -7,8 +7,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.view.ViewGroup
 import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.RadioGroup
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -24,6 +27,19 @@ class MainActivity : AppCompatActivity() {
                     input.copyTo(output)
                 }
             }
+            Toast.makeText(this, "Foto principal guardada", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val pickDepthMap = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            contentResolver.openInputStream(uri)?.use { input ->
+                val outFile = File(filesDir, "wallpaper_depth.png")
+                outFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+            Toast.makeText(this, "Mapa 3D (Depth Map) guardado", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -52,8 +68,29 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        findViewById<Button>(R.id.btnPickPhoto).setOnClickListener {
+        val btnPickPhoto = findViewById<Button>(R.id.btnPickPhoto)
+        btnPickPhoto.setOnClickListener {
             pickImage.launch("image/*")
+        }
+
+        // Botón añadido dinámicamente justo debajo de "Elegir foto" (sin tocar el XML)
+        val parent = btnPickPhoto.parent as? ViewGroup
+        if (parent != null) {
+            val btnPickDepth = Button(this).apply {
+                text = "Cargar mapa 3D (Depth Map)"
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = 16
+                    bottomMargin = 16
+                }
+                setOnClickListener {
+                    pickDepthMap.launch("image/*")
+                }
+            }
+            val photoIndex = parent.indexOfChild(btnPickPhoto)
+            parent.addView(btnPickDepth, photoIndex + 1)
         }
 
         findViewById<Button>(R.id.btnSetWallpaper).setOnClickListener {
