@@ -4,6 +4,10 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.*
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationManager
 import android.os.Handler
@@ -23,7 +27,7 @@ class WeatherWallpaperService : WallpaperService() {
 
     override fun onCreateEngine(): Engine = WeatherEngine()
 
-    inner class WeatherEngine : Engine() {
+    inner class WeatherEngine : Engine(), SensorEventListener {
         private val handler = Handler(Looper.getMainLooper())
         private val executor = Executors.newSingleThreadExecutor()
         private var visible = false
@@ -33,6 +37,16 @@ class WeatherWallpaperService : WallpaperService() {
         private var isDay = 1
         private var precipitation = 0.0
         private var lastFetch = 0L
+
+        // Sensor de inclinación (Parallax 3D)
+        private val sensorManager by lazy {
+            getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        }
+        private val accelerometer by lazy {
+            sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        }
+        private var tiltX = 0f
+        private var tiltY = 0f
 
         // Hasta 180 gotas: [x, y, longitud, grosor]
         private val drops = List(180) {
@@ -57,11 +71,11 @@ class WeatherWallpaperService : WallpaperService() {
 
         // Bancos de niebla en 3 capas (3D parallax): [x, y, radio, velocidad, capa(0=lejos,1=medio,2=cerca)]
         private val fogBanks = List(18) { i ->
-            val layer = i % 3 // Reparte en 3 profundidades
+            val layer = i % 3
             val speed = when (layer) {
-                0 -> 0.0025f + Random.nextFloat() * 0.0015f // Lejos: lenta
-                1 -> 0.0065f + Random.nextFloat() * 0.0030f // Media: normal
-                else -> 0.0130f + Random.nextFloat() * 0.0055f // Cerca: rápida
+                0 -> 0.0025f + Random.nextFloat() * 0.0015f
+                1 -> 0.0065f + Random.nextFloat() * 0.0030f
+                else -> 0.0130f + Random.nextFloat() * 0.0055f
             }
             val radius = when (layer) {
                 0 -> 0.35f + Random.nextFloat() * 0.15f
@@ -77,6 +91,17 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
+        // 60 estrellas parpadeando para el modo noche: [x, y, radio, fase_parpadeo, velocidad_parpadeo]
+        private val stars = List(60) {
+            floatArrayOf(
+                Random.nextFloat(),
+                Random.nextFloat() * 0.58f, // Mitad superior de la pantalla
+                1.5f + Random.nextFloat() * 2.8f,
+                Random.nextFloat() * 6.28f,
+                0.8f + Random.nextFloat() * 2.2f
+            )
+        }
+
         private var lightningAlpha = 0f
         private var time = 0f
 
@@ -89,19 +114,35 @@ class WeatherWallpaperService : WallpaperService() {
             }
         }
 
+        override fun onSensorChanged(event: SensorEvent?) {
+            if (event?.sensor?.type != Sensor.TYPE_ACCELEROMETER) return
+            // Suavizado para que el movimiento sea fluido y sin temblores
+            val targetX = (event.values[0] / 6f).coerceIn(-1f, 1f)
+            val targetY = ((event.values[1] - 4f) / 6f).coerceIn(-1f, 1f)
+            tiltX += (targetX - tiltX) * 0.12f
+            tiltY += (targetY - tiltY) * 0.12f
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
         override fun onVisibilityChanged(visible: Boolean) {
             this.visible = visible
             if (visible) {
+                accelerometer?.let {
+                    sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+                }
                 loadPhoto()
                 fetchWeatherIfNeeded()
                 handler.post(drawRunnable)
             } else {
+                sensorManager.unregisterListener(this)
                 handler.removeCallbacks(drawRunnable)
             }
         }
 
         override fun onDestroy() {
             super.onDestroy()
+            sensorManager.unregisterListener(this)
             handler.removeCallbacks(drawRunnable)
             executor.shutdown()
         }
@@ -180,6 +221,12 @@ class WeatherWallpaperService : WallpaperService() {
                 val h = canvas.height.toFloat()
                 time += 0.05f
 
+                // Desplazamiento base por inclinación del móvil (Parallax 3D)
+                val bgOffsetX = tiltX * 32f
+                val bgOffsetY = -tiltY * 22f
+                val fgOffsetX = -tiltX * 26f
+                val fgOffsetY = tiltY * 18f
+
                 // Comprobar si hay un modo de prueba activo
                 val prefs = getSharedPreferences("fondo_clima_prefs", Context.MODE_PRIVATE)
                 val mode = prefs.getString("weather_mode", "auto") ?: "auto"
@@ -199,12 +246,12 @@ class WeatherWallpaperService : WallpaperService() {
                     else -> { activeCode = weatherCode; activeIsDay = isDay; activePrecip = precipitation }
                 }
 
-                // 1. Foto de fondo
+                // 1. Foto de fondo (con ligero zoom extra 1.08 para el parallax 3D sin bordes negros)
                 val bmp = backgroundBitmap
                 if (bmp != null) {
-                    val scale = maxOf(w / bmp.width, h / bmp.height)
-                    val dx = (w - bmp.width * scale) / 2f
-                    val dy = (h - bmp.height * scale) / 2f
+                    val scale = maxOf(w / bmp.width, h / bmp.height) * 1.08f
+                    val dx = (w - bmp.width * scale) / 2f + bgOffsetX
+                    val dy = (h - bmp.height * scale) / 2f + bgOffsetY
                     val matrix = Matrix().apply {
                         setScale(scale, scale)
                         postTranslate(dx, dy)
@@ -214,14 +261,33 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawColor(Color.parseColor("#1a1f2c"))
                 }
 
-                // 2. Filtro día / noche
+                val isStorm = activeCode >= 95
+                val isRaining = activeCode in 51..67 || activeCode in 80..82 || isStorm || activePrecip > 0.0
+                val isSnowing = activeCode in 71..77 || activeCode in 85..86
+                val isFoggy = activeCode == 45 || activeCode == 48
+                val isCloudy = activeCode == 2 || activeCode == 3
+
+                // 2. Filtro día / noche + Estrellas parpadeando
                 val tintPaint = Paint()
                 if (activeIsDay == 0) {
                     tintPaint.color = Color.argb(120, 10, 20, 50)
                     canvas.drawRect(0f, 0f, w, h, tintPaint)
+
+                    // Estrellas suaves si es noche despejada o poco nublada
+                    if (!isFoggy && !isStorm) {
+                        val starPaint = Paint().apply { isAntiAlias = true }
+                        for (s in stars) {
+                            val sx = s[0] * w + fgOffsetX * 0.4f
+                            val sy = s[1] * h + fgOffsetY * 0.4f
+                            val twinkle = (sin((time * s[4] + s[3]).toDouble()).toFloat() + 1f) * 0.5f
+                            val alpha = (70 + twinkle * 185).toInt().coerceIn(0, 255)
+                            starPaint.color = Color.argb(alpha, 235, 245, 255)
+                            canvas.drawCircle(sx, sy, s[2], starPaint)
+                        }
+                    }
                 } else if (activeCode == 0 || activeCode == 1) {
                     val sunShader = RadialGradient(
-                        w * 0.85f, h * 0.12f, w * 0.7f,
+                        w * 0.85f + bgOffsetX * 0.5f, h * 0.12f + bgOffsetY * 0.5f, w * 0.7f,
                         Color.argb(90, 255, 220, 120),
                         Color.TRANSPARENT,
                         Shader.TileMode.CLAMP
@@ -229,12 +295,6 @@ class WeatherWallpaperService : WallpaperService() {
                     tintPaint.shader = sunShader
                     canvas.drawRect(0f, 0f, w, h, tintPaint)
                 }
-
-                val isStorm = activeCode >= 95
-                val isRaining = activeCode in 51..67 || activeCode in 80..82 || isStorm || activePrecip > 0.0
-                val isSnowing = activeCode in 71..77 || activeCode in 85..86
-                val isFoggy = activeCode == 45 || activeCode == 48
-                val isCloudy = activeCode == 2 || activeCode == 3
 
                 // 3. Nublado suave
                 if (isCloudy) {
@@ -252,23 +312,22 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawRect(0f, 0f, w, h, baseFog)
 
                     val bankPaint = Paint().apply { isAntiAlias = true }
-                    // Dibujamos en orden de atrás (0) hacia delante (2) para dar volumen 3D
                     for (layer in 0..2) {
+                        val layerParallax = (layer + 1) * 0.6f
                         for (b in fogBanks) {
                             if (b[4].toInt() != layer) continue
 
-                            val cx = b[0] * w
-                            val cy = b[1] * h
+                            val cx = b[0] * w + fgOffsetX * layerParallax
+                            val cy = b[1] * h + fgOffsetY * layerParallax
                             val r = b[2] * maxOf(w, h)
 
                             val alpha = when (layer) {
-                                0 -> 55  // Fondo suave
-                                1 -> 90  // Capa media
-                                else -> 120 // Primer plano más marcado
+                                0 -> 55
+                                1 -> 90
+                                else -> 120
                             }
 
                             canvas.save()
-                            // Estira el círculo en horizontal para darle forma de nube/bruma real
                             canvas.translate(cx, cy)
                             canvas.scale(1.9f, 0.72f)
                             bankPaint.shader = RadialGradient(
@@ -303,8 +362,8 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                     for (i in 0 until activeDrops) {
                         val d = drops[i]
-                        val x = d[0] * w
-                        val y = d[1] * h
+                        val x = d[0] * w + fgOffsetX
+                        val y = d[1] * h + fgOffsetY
                         val len = d[2]
                         val stroke = d[3]
 
@@ -343,8 +402,8 @@ class WeatherWallpaperService : WallpaperService() {
                         isAntiAlias = true
                     }
                     for (s in snowflakes) {
-                        val x = s[0] * w + sin((time + s[3]).toDouble()).toFloat() * 14f
-                        val y = s[1] * h
+                        val x = s[0] * w + sin((time + s[3]).toDouble()).toFloat() * 14f + fgOffsetX
+                        val y = s[1] * h + fgOffsetY
                         val r = s[2]
                         canvas.drawCircle(x, y, r, snowPaint)
 
