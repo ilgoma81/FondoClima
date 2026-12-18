@@ -25,9 +25,13 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Calendar
+import java.util.TimeZone
 import java.util.concurrent.Executors
 import kotlin.math.PI
+import kotlin.math.acos
+import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.tan
 import kotlin.random.Random
 
 class WeatherWallpaperService : WallpaperService() {
@@ -51,6 +55,10 @@ class WeatherWallpaperService : WallpaperService() {
         private var isDay = 1
         private var precipitation = 0.0
         private var cloudCover = 0.0
+        private var meteoSunriseHour: Float? = null
+        private var meteoSunsetHour: Float? = null
+        private var lastLat = 38.2622
+        private var lastLon = -0.7011
         private var lastFetch = 0L
 
         // Humedad progresiva de la silueta (0f = seco, 1f = empapado)
@@ -445,6 +453,15 @@ class WeatherWallpaperService : WallpaperService() {
             }
         }
 
+        private fun parseIsoTimeToHour(iso: String): Float? {
+            // Formato esperado: "2026-12-18T17:44"
+            val idx = iso.indexOf('T')
+            if (idx < 0 || iso.length < idx + 6) return null
+            val hh = iso.substring(idx + 1, idx + 3).toFloatOrNull() ?: return null
+            val mm = iso.substring(idx + 4, idx + 6).toFloatOrNull() ?: return null
+            return hh + mm / 60f
+        }
+
         private fun fetchWeatherIfNeeded() {
             val now = System.currentTimeMillis()
             if (now - lastFetch < 30 * 60 * 1000) return
@@ -453,19 +470,78 @@ class WeatherWallpaperService : WallpaperService() {
             executor.execute {
                 try {
                     val (lat, lon) = getCoordinates()
-                    val urlStr = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=weather_code,is_day,precipitation,cloud_cover"
+                    lastLat = lat
+                    lastLon = lon
+                    val urlStr =
+                        "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+                            "&current=weather_code,is_day,precipitation,cloud_cover" +
+                            "&daily=sunrise,sunset&timezone=auto"
                     val conn = URL(urlStr).openConnection() as HttpURLConnection
                     conn.connectTimeout = 5000
                     conn.readTimeout = 5000
                     val response = conn.inputStream.bufferedReader().readText()
-                    val current = JSONObject(response).getJSONObject("current")
+                    val root = JSONObject(response)
+                    val current = root.getJSONObject("current")
                     weatherCode = current.getInt("weather_code")
                     isDay = current.getInt("is_day")
                     precipitation = current.optDouble("precipitation", 0.0)
                     cloudCover = current.optDouble("cloud_cover", 0.0)
+
+                    val daily = root.optJSONObject("daily")
+                    val sunriseArr = daily?.optJSONArray("sunrise")
+                    val sunsetArr = daily?.optJSONArray("sunset")
+                    if (sunriseArr != null && sunriseArr.length() > 0 && sunsetArr != null && sunsetArr.length() > 0) {
+                        meteoSunriseHour = parseIsoTimeToHour(sunriseArr.getString(0))
+                        meteoSunsetHour = parseIsoTimeToHour(sunsetArr.getString(0))
+                    }
                 } catch (_: Exception) {
                 }
             }
+        }
+
+        /**
+         * Cálculo solar fotovoltaico (declinación, ecuación del tiempo y ángulo horario)
+         * Devuelve Pair(sunriseHour, sunsetHour) en hora decimal local.
+         */
+        private fun computeSolarWindow(
+            latDeg: Double,
+            lonDeg: Double,
+            cal: Calendar,
+            solarMode: String
+        ): Pair<Float, Float> {
+            if (solarMode == "fixed") {
+                return Pair(6.0f, 20.5f)
+            }
+            if (solarMode == "auto" && meteoSunriseHour != null && meteoSunsetHour != null) {
+                return Pair(meteoSunriseHour!!, meteoSunsetHour!!)
+            }
+
+            val dayOfYear = when (solarMode) {
+                "winter_solstice" -> if (latDeg >= 0.0) 355 else 172
+                "summer_solstice" -> if (latDeg >= 0.0) 172 else 355
+                "equinox" -> 80
+                else -> cal.get(Calendar.DAY_OF_YEAR)
+            }
+
+            val tzOffsetHours = cal.timeZone.getOffset(cal.timeInMillis) / 3600000.0
+            val bRad = (2.0 * PI / 365.0) * (dayOfYear - 81)
+            val eqTimeMin = 9.87 * sin(2.0 * bRad) - 7.53 * cos(bRad) - 1.5 * sin(bRad)
+            val declRad = Math.toRadians(23.44) * sin((2.0 * PI / 365.0) * (dayOfYear - 81))
+            val latRad = Math.toRadians(latDeg)
+
+            // Refracción atmosférica estándar (-0.833°)
+            val zenithRad = Math.toRadians(90.833)
+            val cosHa = ((cos(zenithRad) / (cos(latRad) * cos(declRad))) - tan(latRad) * tan(declRad))
+                .coerceIn(-1.0, 1.0)
+            val haDeg = Math.toDegrees(acos(cosHa))
+
+            val lstmDeg = 15.0 * tzOffsetHours
+            val solarNoonMin = 720.0 - 4.0 * (lonDeg - lstmDeg) - eqTimeMin
+            val halfDayMin = haDeg * 4.0
+
+            val sunriseHour = ((solarNoonMin - halfDayMin) / 60.0).toFloat().coerceIn(3.5f, 10.5f)
+            val sunsetHour = ((solarNoonMin + halfDayMin) / 60.0).toFloat().coerceIn(14.5f, 22.5f)
+            return Pair(sunriseHour, sunsetHour)
         }
 
         private fun drawFrame() {
@@ -491,6 +567,7 @@ class WeatherWallpaperService : WallpaperService() {
                 val mode = prefs.getString("weather_mode", "auto") ?: "auto"
                 val showCelestial = prefs.getBoolean("show_celestial", true)
                 val manualCloudIntensity = prefs.getFloat("cloud_intensity", 0.65f).coerceIn(0f, 1f)
+                val solarMode = prefs.getString("solar_mode", "auto") ?: "auto"
 
                 val activeCode: Int
                 val activePrecip: Double
@@ -604,23 +681,33 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawColor(Color.parseColor("#1a1f2c"))
                 }
 
-                // 2. CICLO SOLAR Y LUNAR PROGRESIVO CON LENS FLARE ÓPTICO REAL
-                val cal = Calendar.getInstance()
+                // 2. CICLO SOLAR Y LUNAR ASTRONÓMICO / ESTACIONAL CON LENS FLARE ÓPTICO REAL
+                val cal = Calendar.getInstance(TimeZone.getDefault())
                 val hourFloat = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60f
+                val (sunriseHour, sunsetHour) = computeSolarWindow(lastLat, lastLon, cal, solarMode)
+                val daySpan = (sunsetHour - sunriseHour).coerceAtLeast(4f)
+                val twilightSpan = 1.15f
 
-                val sunProgress = ((hourFloat - 6.0f) / 14.5f).coerceIn(0f, 1f)
-                val nightHour = if (hourFloat >= 20.5f) hourFloat - 20.5f else hourFloat + 3.5f
-                val moonProgress = (nightHour / 9.5f).coerceIn(0f, 1f)
+                val sunProgress = ((hourFloat - sunriseHour) / daySpan).coerceIn(0f, 1f)
+                val nightSpan = (24f - daySpan).coerceAtLeast(4f)
+                val nightHour = if (hourFloat >= sunsetHour) {
+                    hourFloat - sunsetHour
+                } else {
+                    (24f - sunsetHour) + hourFloat
+                }
+                val moonProgress = (nightHour / nightSpan).coerceIn(0f, 1f)
 
                 val sunIntensity: Float = when (mode) {
                     "sun" -> 1.0f
                     "night" -> 0.0f
                     else -> {
                         when {
-                            hourFloat < 6.0f || hourFloat >= 20.5f -> 0.0f
-                            hourFloat < 9.0f -> ((hourFloat - 6.0f) / 3.0f).coerceIn(0f, 1f)
-                            hourFloat <= 17.5f -> 1.0f
-                            else -> ((20.5f - hourFloat) / 3.0f).coerceIn(0f, 1f)
+                            hourFloat <= sunriseHour - twilightSpan || hourFloat >= sunsetHour + twilightSpan -> 0.0f
+                            hourFloat < sunriseHour + twilightSpan * 0.6f ->
+                                ((hourFloat - (sunriseHour - twilightSpan)) / (twilightSpan * 1.6f)).coerceIn(0f, 1f)
+                            hourFloat <= sunsetHour - twilightSpan * 0.6f -> 1.0f
+                            else ->
+                                ((sunsetHour + twilightSpan - hourFloat) / (twilightSpan * 1.6f)).coerceIn(0f, 1f)
                         }
                     }
                 }
@@ -850,7 +937,6 @@ class WeatherWallpaperService : WallpaperService() {
                 if (isCloudy && !isFoggy && !isStorm) {
                     val densityScale = (0.45f + cloudFactor * 0.75f).coerceIn(0.45f, 1.20f)
 
-                    // Oscurecimiento ambiental suave arriba cuando la nubosidad es alta
                     if (sunIntensity > 0.05f) {
                         val overcastTint = Paint().apply {
                             shader = LinearGradient(
@@ -914,7 +1000,6 @@ class WeatherWallpaperService : WallpaperService() {
                             val cy = c[1] * h + bobY + fgOffsetY * layerParallax
                             val r = c[2] * w * (0.92f + cloudFactor * 0.22f)
 
-                            // Base suave inferior con algo más de volumen en días cubiertos
                             lobePaint.shader = RadialGradient(
                                 cx, cy + r * 0.28f, r * 1.48f,
                                 Color.argb(baseAlpha, 158, 170, 186),
@@ -927,7 +1012,6 @@ class WeatherWallpaperService : WallpaperService() {
                                 lobePaint
                             )
 
-                            // Lóbulos de cúmulo (izquierda, centro alto, derecha)
                             val offsets = arrayOf(
                                 Pair(-r * 0.84f, r * 0.08f),
                                 Pair(-r * 0.18f, -r * 0.26f),
