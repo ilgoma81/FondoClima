@@ -50,6 +50,9 @@ class WeatherWallpaperService : WallpaperService() {
         private var precipitation = 0.0
         private var lastFetch = 0L
 
+        // Humedad progresiva de la silueta (0f = seco, 1f = empapado)
+        private var wetness = 0f
+
         // Shader espacial AGSL mejorado (6 pasadas de Parallax Occlusion ligero)
         private var depthRuntimeShader: Any? = null
         private val depthShaderCode = """
@@ -82,7 +85,7 @@ class WeatherWallpaperService : WallpaperService() {
             }
         """.trimIndent()
 
-        // Segmentador inteligente ML Kit (para separar el sujeto del cielo, salpicaduras y brillo húmedo)
+        // Segmentador inteligente ML Kit (para separar el sujeto del cielo, humedad, salpicaduras y gotas)
         private val segmenter by lazy {
             val options = SubjectSegmenterOptions.Builder()
                 .enableForegroundBitmap()
@@ -130,6 +133,11 @@ class WeatherWallpaperService : WallpaperService() {
                 0.0012f + Random.nextFloat() * 0.0035f,
                 18f + Random.nextFloat() * 50f
             )
+        }
+
+        // Gotas escurriendo directamente sobre la silueta (persona/moto): x, y, life, speed, radius, trail
+        private val subjectDrips = MutableList(30) {
+            floatArrayOf(-1f, -1f, 0f, 0.003f, 3.5f, 16f)
         }
 
         // Salpicaduras inteligentes sobre la silueta
@@ -261,6 +269,7 @@ class WeatherWallpaperService : WallpaperService() {
                     backgroundBitmap = bmp
                     subjectMask = null
                     depthRuntimeShader = null
+                    wetness = 0f // Reiniciar humedad al cambiar de foto
                     if (bmp != null) {
                         detectSubjectMask(bmp)
                     }
@@ -276,7 +285,6 @@ class WeatherWallpaperService : WallpaperService() {
                     depthRuntimeShader = null
                 }
             } else {
-                // Si se borró el archivo, limpiamos la memoria para usar fondo normal
                 depthBitmap = null
                 lastDepthModified = 0L
                 depthRuntimeShader = null
@@ -458,6 +466,15 @@ class WeatherWallpaperService : WallpaperService() {
                 val isFoggy = activeCode == 45 || activeCode == 48
                 val isCloudy = activeCode == 2 || activeCode == 3
 
+                // Actualizar progresivamente el nivel de humedad (se empapa en ~12 s, se seca en ~20 s)
+                val isHeavy = isStorm || activePrecip >= 4.0 || activeCode in listOf(65, 82)
+                if (isRaining && !isSnowing) {
+                    val wetRate = if (isHeavy) 0.0045f else 0.0022f
+                    wetness = (wetness + wetRate).coerceIn(0f, 1f)
+                } else {
+                    wetness = (wetness - 0.0018f).coerceIn(0f, 1f)
+                }
+
                 val camMatrix = Matrix()
                 camera3D.save()
                 camera3D.rotateY(-tiltX * 4.5f)
@@ -497,9 +514,9 @@ class WeatherWallpaperService : WallpaperService() {
                         canvas.restore()
                     }
 
-                    if (isRaining && !isSnowing) {
+                    if (wetness > 0.02f) {
                         val wetTint = Paint().apply {
-                            color = Color.argb(40, 12, 24, 42)
+                            color = Color.argb((wetness * 42f).toInt(), 10, 22, 38)
                         }
                         canvas.drawRect(0f, 0f, w, h, wetTint)
                     }
@@ -592,13 +609,12 @@ class WeatherWallpaperService : WallpaperService() {
                     }
 
                     activeCode == 0 || activeCode == 1 -> {
-                        // 1. Transformar el cielo nocturno en cielo diurno (solo en el fondo, sin lavar el sujeto)
                         val skyPaint = Paint().apply {
                             shader = LinearGradient(
                                 0f, 0f, 0f, h * 0.65f,
                                 intArrayOf(
-                                    Color.argb(190, 65, 145, 225), // Azul cielo arriba
-                                    Color.argb(135, 135, 195, 245), // Azul claro medio
+                                    Color.argb(190, 65, 145, 225),
+                                    Color.argb(135, 135, 195, 245),
                                     Color.TRANSPARENT
                                 ),
                                 floatArrayOf(0f, 0.55f, 1f),
@@ -607,7 +623,6 @@ class WeatherWallpaperService : WallpaperService() {
                         }
                         canvas.drawRect(0f, 0f, w, h, skyPaint)
 
-                        // Si tenemos máscara del sujeto (ej. la moto), la redibujamos con su color real encima del cielo azul
                         val mask = subjectMask
                         if (bmp != null && mask != null) {
                             val scale = maxOf(w / bmp.width, h / bmp.height) * 1.04f
@@ -633,7 +648,6 @@ class WeatherWallpaperService : WallpaperService() {
                             canvas.restoreToCount(saveLayer)
                         }
 
-                        // 2. Baño de luz solar cálida
                         val sunX = w * 0.78f + bgOffsetX * 0.4f
                         val sunY = h * 0.30f + bgOffsetY * 0.4f
                         tintPaint.shader = RadialGradient(
@@ -648,7 +662,6 @@ class WeatherWallpaperService : WallpaperService() {
                         )
                         canvas.drawRect(0f, 0f, w, h, tintPaint)
 
-                        // 3. Rayos solares suaves girando lentamente
                         val rayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             strokeCap = Paint.Cap.ROUND
                         }
@@ -670,7 +683,6 @@ class WeatherWallpaperService : WallpaperService() {
                         }
                         canvas.restore()
 
-                        // 4. Halo y disco solar
                         val innerHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             shader = RadialGradient(
                                 sunX, sunY, w * 0.24f,
@@ -696,9 +708,9 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawRect(0f, 0f, w, h, cloudPaint)
                 }
 
-                // 4. Brillo húmedo sutil solo sobre la silueta de la moto cuando llueve
+                // 4. Efecto MOJADO PROGRESIVO sobre la silueta (persona o moto)
                 val mask = subjectMask
-                if (bmp != null && mask != null && isRaining && !isSnowing) {
+                if (bmp != null && mask != null && wetness > 0.01f) {
                     val maskScale = maxOf(w / mask.width, h / mask.height) * 1.04f
                     val mdx = (w - mask.width * maskScale) / 2f + bgOffsetX
                     val mdy = (h - mask.height * maskScale) / 2f + bgOffsetY
@@ -706,17 +718,30 @@ class WeatherWallpaperService : WallpaperService() {
                         setScale(maskScale, maskScale)
                         postTranslate(mdx, mdy)
                     }
-                    val wetSheenPaint = Paint().apply {
-                        isAntiAlias = true
-                        alpha = 32
-                        colorFilter = PorterDuffColorFilter(
-                            Color.argb(255, 200, 230, 255),
-                            PorterDuff.Mode.SRC_IN
-                        )
-                    }
+
                     canvas.save()
                     if (depth == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                         canvas.concat(camMatrix)
+                    }
+
+                    // 4a. Oscurecimiento progresivo realista (como tela o pelo absorbiendo agua)
+                    val darkenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        alpha = (wetness * 78f).toInt().coerceIn(0, 95)
+                        colorFilter = PorterDuffColorFilter(
+                            Color.rgb(20, 32, 48),
+                            PorterDuff.Mode.SRC_IN
+                        )
+                        xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+                    }
+                    canvas.drawBitmap(mask, subjectMatrix, darkenPaint)
+
+                    // 4b. Brillo especular húmedo reflejando la luz del cielo
+                    val wetSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        alpha = (wetness * 48f).toInt().coerceIn(0, 58)
+                        colorFilter = PorterDuffColorFilter(
+                            Color.rgb(210, 232, 255),
+                            PorterDuff.Mode.SRC_IN
+                        )
                     }
                     canvas.drawBitmap(mask, subjectMatrix, wetSheenPaint)
                     canvas.restore()
@@ -766,9 +791,8 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 6. Lluvia graduada + Salpicaduras inteligentes + Gotas en el cristal
+                // 6. Lluvia graduada + Salpicaduras + Gotas escurriendo sobre la silueta + Gotas en cristal
                 if (isRaining && !isSnowing) {
-                    val isHeavy = isStorm || activePrecip >= 4.0 || activeCode in listOf(65, 82)
                     val (activeDrops, speedFactor) = when {
                         isHeavy -> Pair(drops.size, 1.35f)
                         activePrecip >= 1.0 || activeCode in listOf(61, 63, 80, 81) -> Pair(95, 1.0f)
@@ -796,6 +820,64 @@ class WeatherWallpaperService : WallpaperService() {
                         if (d[1] > 1.08f) {
                             d[1] = -0.08f
                             d[0] = Random.nextFloat()
+                        }
+                    }
+
+                    // Gotas resbalando directamente sobre la silueta (solo cuando ya empieza a estar húmeda)
+                    val dripTrailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        strokeCap = Paint.Cap.ROUND
+                    }
+                    val dripDropPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+                    val dripHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb(210, 255, 255, 255)
+                    }
+                    val activeDrips = if (isHeavy) subjectDrips.size else 16
+                    for (i in 0 until activeDrips) {
+                        val dr = subjectDrips[i]
+                        if (dr[2] <= 0f) {
+                            if (wetness > 0.12f && Random.nextFloat() < (0.04f + wetness * 0.10f)) {
+                                val nx = Random.nextFloat()
+                                val ny = 0.18f + Random.nextFloat() * 0.58f
+                                if (isPointOnSubject(nx, ny)) {
+                                    dr[0] = nx
+                                    dr[1] = ny
+                                    dr[2] = 1.0f
+                                    dr[3] = 0.0022f + Random.nextFloat() * 0.0038f
+                                    dr[4] = 2.8f + Random.nextFloat() * 3.8f
+                                    dr[5] = 10f + Random.nextFloat() * 24f
+                                }
+                            }
+                        } else {
+                            val nx = dr[0]
+                            val ny = dr[1]
+                            if (!isPointOnSubject(nx, ny)) {
+                                dr[2] = 0f
+                            } else {
+                                val dx = nx * w + bgOffsetX
+                                val dy = ny * h + bgOffsetY
+                                val r = dr[4]
+                                val lifeAlpha = (dr[2] * (0.4f + wetness * 0.6f)).coerceIn(0f, 1f)
+
+                                dripTrailPaint.color = Color.argb((lifeAlpha * 70f).toInt(), 215, 238, 255)
+                                dripTrailPaint.strokeWidth = r * 0.65f
+                                canvas.drawLine(dx, dy - dr[5], dx, dy, dripTrailPaint)
+
+                                dripDropPaint.shader = RadialGradient(
+                                    dx - r * 0.2f, dy - r * 0.2f, r * 1.2f,
+                                    Color.argb((lifeAlpha * 140f).toInt(), 235, 248, 255),
+                                    Color.argb((lifeAlpha * 35f).toInt(), 15, 30, 50),
+                                    Shader.TileMode.CLAMP
+                                )
+                                canvas.drawOval(
+                                    dx - r * 0.8f, dy - r * 1.1f,
+                                    dx + r * 0.8f, dy + r * 1.1f,
+                                    dripDropPaint
+                                )
+                                canvas.drawCircle(dx - r * 0.25f, dy - r * 0.35f, r * 0.25f, dripHighlightPaint)
+
+                                dr[1] += dr[3] * speedFactor
+                                dr[2] -= 0.012f
+                            }
                         }
                     }
 
