@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
@@ -41,9 +42,7 @@ object DepthMapGenerator {
             val options = SubjectSegmenterOptions.Builder()
                 .enableForegroundBitmap()
                 .build()
-            val segmenter = SubjectSegmenterOptions.Builder().run {
-                SubjectSegmentation.getClient(options)
-            }
+            val segmenter = SubjectSegmentation.getClient(options)
 
             val image = InputImage.fromBitmap(workBmp, 0)
             segmenter.process(image)
@@ -78,19 +77,37 @@ object DepthMapGenerator {
         }
     }
 
+    private fun blurSoftly(src: Bitmap, targetW: Int, targetH: Int): Bitmap {
+        // Desenfoque rápido y universal mediante doble reducción/ampliación bilineal
+        val w1 = (targetW / 6).coerceAtLeast(16)
+        val h1 = (targetH / 6).coerceAtLeast(16)
+        val w2 = (targetW / 12).coerceAtLeast(10)
+        val h2 = (targetH / 12).coerceAtLeast(10)
+
+        val step1 = Bitmap.createScaledBitmap(src, w1, h1, true)
+        val step2 = Bitmap.createScaledBitmap(step1, w2, h2, true)
+        val step3 = Bitmap.createScaledBitmap(step2, w1, h1, true)
+        val result = Bitmap.createScaledBitmap(step3, targetW, targetH, true)
+
+        if (step1 !== src) step1.recycle()
+        step2.recycle()
+        step3.recycle()
+        return result
+    }
+
     private fun buildDepthBitmap(w: Int, h: Int, mask: Bitmap?): Bitmap {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
 
-        // Base: gradiente vertical (suelo algo más cercano, cielo/horizonte lejos)
+        // Base: gradiente vertical suave (evita contraste extremo entre cielo y primer plano)
         val basePaint = Paint().apply {
-            shader = android.graphics.LinearGradient(
+            shader = LinearGradient(
                 0f, 0f, 0f, h.toFloat(),
                 intArrayOf(
-                    Color.rgb(20, 20, 20),
-                    Color.rgb(55, 55, 55),
-                    Color.rgb(115, 115, 115),
-                    Color.rgb(175, 175, 175)
+                    Color.rgb(35, 35, 35),
+                    Color.rgb(70, 70, 70),
+                    Color.rgb(120, 120, 120),
+                    Color.rgb(165, 165, 165)
                 ),
                 floatArrayOf(0f, 0.42f, 0.72f, 1f),
                 Shader.TileMode.CLAMP
@@ -98,52 +115,39 @@ object DepthMapGenerator {
         }
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), basePaint)
 
-        // Suavizado radial para que el centro/sujeto tenga más presencia si no hay máscara
         if (mask != null) {
             val scaledMask = if (mask.width != w || mask.height != h) {
                 Bitmap.createScaledBitmap(mask, w, h, true)
             } else {
                 mask
             }
-            val fgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(245, 245, 245)
-                xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_OVER)
-            }
-            // Extraer alfa de la máscara pintando blanco donde haya sujeto
-            val maskLayer = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val mCanvas = Canvas(maskLayer)
-            mCanvas.drawBitmap(scaledMask, 0f, 0f, null)
-            val extractPaint = Paint().apply {
-                color = Color.WHITE
-                xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-            }
+
+            // Extraer alfa del sujeto en gris claro suave (no 255 puro)
             val whiteSubject = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val sCanvas = Canvas(whiteSubject)
-            sCanvas.drawBitmap(maskLayer, 0f, 0f, null)
+            sCanvas.drawBitmap(scaledMask, 0f, 0f, null)
+            val extractPaint = Paint().apply {
+                color = Color.rgb(225, 225, 225)
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+            }
             sCanvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), extractPaint)
 
-            // Halo suave alrededor del sujeto para evitar cortes duros en AGSL
-            val softPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                alpha = 190
+            // Suavizar la silueta para que la transición sujeto -> fondo sea una rampa sin escalón
+            val blurredSubject = blurSoftly(whiteSubject, w, h)
+            val blendPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                alpha = 215
             }
-            canvas.drawBitmap(whiteSubject, 0f, 0f, softPaint)
-
-            val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(235, 255, 255, 255)
-                xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OVER)
-            }
-            canvas.drawBitmap(whiteSubject, 0f, 0f, fgPaint)
-            canvas.drawRect(0f, 0f, 0f, 0f, corePaint)
+            canvas.drawBitmap(blurredSubject, 0f, 0f, blendPaint)
 
             if (scaledMask !== mask) scaledMask.recycle()
-            maskLayer.recycle()
             whiteSubject.recycle()
+            blurredSubject.recycle()
         } else {
             val radius = max(w, h) * 0.45f
             val fallbackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = RadialGradient(
                     w * 0.5f, h * 0.68f, radius,
-                    Color.argb(170, 230, 230, 230),
+                    Color.argb(150, 215, 215, 215),
                     Color.TRANSPARENT,
                     Shader.TileMode.CLAMP
                 )
@@ -151,7 +155,10 @@ object DepthMapGenerator {
             canvas.drawCircle(w * 0.5f, h * 0.68f, radius, fallbackPaint)
         }
 
-        return out
+        // Un toque final de suavizado global al mapa entero
+        val finalSmooth = blurSoftly(out, w, h)
+        out.recycle()
+        return finalSmooth
     }
 
     private fun savePng(file: File, bmp: Bitmap) {
