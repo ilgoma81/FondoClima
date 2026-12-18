@@ -275,6 +275,11 @@ class WeatherWallpaperService : WallpaperService() {
                     depthBitmap = BitmapFactory.decodeFile(depthFile.absolutePath)
                     depthRuntimeShader = null
                 }
+            } else {
+                // Si se borró el archivo, limpiamos la memoria para usar fondo normal
+                depthBitmap = null
+                lastDepthModified = 0L
+                depthRuntimeShader = null
             }
         }
 
