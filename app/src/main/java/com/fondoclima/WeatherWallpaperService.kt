@@ -190,23 +190,23 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
-        // Bancos de nubes en 3 capas (0=lejos desenfocado, 1=medio, 2=cerca más definido) con deriva suave
-        private val cloudBanks = List(18) { i ->
+        // Cúmulos de nubes superiores en 3 capas (0=lejos suave, 1=medio, 2=cerca definido) con paso visible
+        private val cloudBanks = List(12) { i ->
             val layer = i % 3
             val speed = when (layer) {
-                0 -> 0.0006f + Random.nextFloat() * 0.0008f
-                1 -> 0.0015f + Random.nextFloat() * 0.0015f
-                else -> 0.0028f + Random.nextFloat() * 0.0020f
+                0 -> 0.0012f + Random.nextFloat() * 0.0008f
+                1 -> 0.0024f + Random.nextFloat() * 0.0014f
+                else -> 0.0038f + Random.nextFloat() * 0.0018f
             }
             val radius = when (layer) {
-                0 -> 0.38f + Random.nextFloat() * 0.12f
-                1 -> 0.24f + Random.nextFloat() * 0.09f
-                else -> 0.15f + Random.nextFloat() * 0.06f
+                0 -> 0.15f + Random.nextFloat() * 0.04f
+                1 -> 0.11f + Random.nextFloat() * 0.03f
+                else -> 0.085f + Random.nextFloat() * 0.025f
             }
             val yPos = when (layer) {
-                0 -> 0.03f + Random.nextFloat() * 0.18f
-                1 -> 0.07f + Random.nextFloat() * 0.20f
-                else -> 0.11f + Random.nextFloat() * 0.17f
+                0 -> 0.04f + Random.nextFloat() * 0.07f
+                1 -> 0.08f + Random.nextFloat() * 0.08f
+                else -> 0.12f + Random.nextFloat() * 0.07f
             }
             floatArrayOf(
                 Random.nextFloat() * 1.6f - 0.3f,
@@ -827,103 +827,101 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 3. Nublado 2D/3D con nubes enfocadas y desenfocadas en la parte superior
+                // 3. Cúmulos de nubes en paso por la parte superior (sin velo de niebla)
                 if (isCloudy && !isFoggy && !isStorm) {
-                    val cloudWash = Paint().apply {
-                        shader = LinearGradient(
-                            0f, 0f, 0f, h * 0.46f,
-                            intArrayOf(
-                                Color.argb(92, 165, 174, 188),
-                                Color.argb(40, 186, 194, 205),
-                                Color.TRANSPARENT
-                            ),
-                            floatArrayOf(0f, 0.65f, 1f),
-                            Shader.TileMode.CLAMP
-                        )
-                    }
-                    canvas.drawRect(0f, 0f, w, h * 0.46f, cloudWash)
-
-                    // Sol tenue asomándose tras las nubes de día si está activado
                     if (showCelestial && sunIntensity > 0.05f && !isRaining) {
                         val sp = sunProgress
                         val sunX = w * (1.06f - 1.12f * sp) + bgOffsetX * 0.35f
                         val sunArc = sin(sp * PI).toFloat()
-                        val sunY = h * (0.34f - 0.14f * sunArc) + bgOffsetY * 0.35f
+                        val sunY = h * (0.25f - 0.09f * sunArc) + bgOffsetY * 0.35f
                         val sunDimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             shader = RadialGradient(
-                                sunX, sunY, w * 0.28f,
-                                Color.argb((110 * sunIntensity).toInt(), 255, 245, 215),
+                                sunX, sunY, w * 0.20f,
+                                Color.argb((95 * sunIntensity).toInt(), 255, 245, 215),
                                 Color.TRANSPARENT,
                                 Shader.TileMode.CLAMP
                             )
                         }
-                        canvas.drawCircle(sunX, sunY, w * 0.28f, sunDimPaint)
+                        canvas.drawCircle(sunX, sunY, w * 0.20f, sunDimPaint)
                     }
 
-                    val bankPaint = Paint().apply { isAntiAlias = true }
+                    val lobePaint = Paint(Paint.ANTI_ALIAS_FLAG)
                     for (layer in 0..2) {
                         val layerParallax = when (layer) {
-                            0 -> 0.25f
-                            1 -> 0.55f
-                            else -> 0.95f
+                            0 -> 0.22f
+                            1 -> 0.48f
+                            else -> 0.80f
                         }
-                        val swayAmp = when (layer) {
-                            0 -> 6f
-                            1 -> 10f
-                            else -> 14f
-                        }
-                        val innerAlpha = when (layer) {
-                            0 -> 68
-                            1 -> 108
-                            else -> 138
-                        }
-                        val midAlpha = when (layer) {
-                            0 -> 28
-                            1 -> 46
-                            else -> 62
-                        }
-                        val scaleX = when (layer) {
+                        val bobAmp = when (layer) {
                             0 -> 2.5f
-                            1 -> 2.1f
-                            else -> 1.8f
+                            1 -> 4.0f
+                            else -> 5.5f
                         }
-                        val scaleY = when (layer) {
-                            0 -> 0.52f
-                            1 -> 0.58f
-                            else -> 0.62f
+                        val topAlpha = when (layer) {
+                            0 -> 58
+                            1 -> 92
+                            else -> 124
+                        }
+                        val baseAlpha = when (layer) {
+                            0 -> 38
+                            1 -> 64
+                            else -> 88
                         }
 
                         for (c in cloudBanks) {
                             if (c[4].toInt() != layer) continue
 
-                            val bobY = sin((time * (0.18f + layer * 0.06f) + c[0] * 3f).toDouble()).toFloat() * swayAmp
+                            val bobY = sin((time * (0.16f + layer * 0.05f) + c[0] * 4f).toDouble()).toFloat() * bobAmp
                             val cx = c[0] * w + fgOffsetX * layerParallax
                             val cy = c[1] * h + bobY + fgOffsetY * layerParallax
-                            val r = c[2] * maxOf(w, h)
+                            val r = c[2] * w
 
-                            canvas.save()
-                            canvas.translate(cx, cy)
-                            canvas.scale(scaleX, scaleY)
-                            bankPaint.shader = RadialGradient(
-                                0f, 0f, r,
-                                intArrayOf(
-                                    Color.argb(innerAlpha, 232, 237, 244),
-                                    Color.argb(midAlpha, 204, 212, 224),
-                                    Color.TRANSPARENT
-                                ),
-                                floatArrayOf(0f, 0.58f, 1f),
+                            // Base suave inferior (da volumen sin parecer niebla)
+                            lobePaint.shader = RadialGradient(
+                                cx, cy + r * 0.28f, r * 1.45f,
+                                Color.argb(baseAlpha, 168, 179, 194),
+                                Color.TRANSPARENT,
                                 Shader.TileMode.CLAMP
                             )
-                            canvas.drawCircle(0f, 0f, r, bankPaint)
-                            canvas.restore()
+                            canvas.drawOval(
+                                cx - r * 1.55f, cy - r * 0.15f,
+                                cx + r * 1.55f, cy + r * 0.85f,
+                                lobePaint
+                            )
+
+                            // Lóbulos de cúmulo (izquierda, centro alto, derecha)
+                            val offsets = arrayOf(
+                                Pair(-r * 0.82f, r * 0.08f),
+                                Pair(-r * 0.18f, -r * 0.24f),
+                                Pair(r * 0.48f, -r * 0.08f),
+                                Pair(r * 0.96f, r * 0.14f)
+                            )
+                            val scales = floatArrayOf(0.88f, 1.12f, 0.96f, 0.76f)
+
+                            for (k in offsets.indices) {
+                                val lx = cx + offsets[k].first
+                                val ly = cy + offsets[k].second
+                                val lr = r * scales[k]
+                                lobePaint.shader = RadialGradient(
+                                    lx, ly - lr * 0.12f, lr * 1.15f,
+                                    intArrayOf(
+                                        Color.argb(topAlpha, 238, 243, 249),
+                                        Color.argb((topAlpha * 0.45f).toInt(), 204, 213, 225),
+                                        Color.TRANSPARENT
+                                    ),
+                                    floatArrayOf(0f, 0.56f, 1f),
+                                    Shader.TileMode.CLAMP
+                                )
+                                canvas.drawCircle(lx, ly, lr, lobePaint)
+                            }
 
                             c[0] += c[3]
-                            if (c[0] > 1.60f) {
-                                c[0] = -0.60f
+                            if (c[0] > 1.55f) {
+                                c[0] = -0.55f
                                 c[1] = when (layer) {
-                                    0 -> 0.03f + Random.nextFloat() * 0.18f
-                                    1 -> 0.07f + Random.nextFloat() * 0.20f
-                                    else -> 0.11f + Random.nextFloat() * 0.17f
+                                    0 -> 0.04f + Random.nextFloat() * 0.07f
+                                    1 -> 0.08f + Random.nextFloat() * 0.08f
+                                    else -> 0.12f + Random.nextFloat() * 0.07f
                                 }
                             }
                         }
