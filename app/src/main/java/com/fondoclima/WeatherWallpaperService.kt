@@ -55,7 +55,7 @@ class WeatherWallpaperService : WallpaperService() {
         // Humedad progresiva de la silueta (0f = seco, 1f = empapado)
         private var wetness = 0f
 
-        // Shader espacial AGSL suavizado (muestreo en 5 puntos + amortiguación en bordes)
+        // Shader espacial AGSL suavizado (muestreo en 5 puntos + desplazamiento contenido)
         private var depthRuntimeShader: Any? = null
         private val depthShaderCode = """
             uniform shader uImage;
@@ -64,7 +64,6 @@ class WeatherWallpaperService : WallpaperService() {
             uniform float2 uResolution;
             uniform float2 uImageSize;
 
-            // Muestra suavizada del mapa de profundidad (5 puntos) para eliminar el reborde duro
             float sampleSoftDepth(float2 coord, float2 maxCoord, float radius) {
                 float d0 = uDepth.eval(clamp(coord, float2(0.0), maxCoord)).r;
                 float d1 = uDepth.eval(clamp(coord + float2(radius, 0.0), float2(0.0), maxCoord)).r;
@@ -81,29 +80,20 @@ class WeatherWallpaperService : WallpaperService() {
                 float2 baseCoord = (fragCoord - origin) / scale;
                 float2 maxCoord = uImageSize - float2(1.0);
 
-                // Desplazamiento más fino y natural para evitar huecos y estelas en retratos/figuras
-                float2 maxShift = uOffset * 26.0;
-                float blurRadius = max(uImageSize.x, uImageSize.y) * 0.008;
+                float2 maxShift = uOffset * 14.0;
+                float blurRadius = max(uImageSize.x, uImageSize.y) * 0.016;
 
                 float dCenter = sampleSoftDepth(baseCoord, maxCoord, blurRadius);
                 float2 currentCoord = baseCoord + maxShift * (dCenter - 0.5);
 
-                // 2 pasadas suaves para asentar el paralaje sin crear "fantasmas"
                 float dRefined = sampleSoftDepth(currentCoord, maxCoord, blurRadius);
                 float smoothD = mix(dCenter, dRefined, 0.5);
-                currentCoord = baseCoord + maxShift * (smoothD - 0.5);
+                currentCoord = clamp(baseCoord + maxShift * (smoothD - 0.5), float2(0.0), maxCoord);
 
-                // Reducir el desplazamiento justo en transiciones bruscas de profundidad
-                float edgeDiff = abs(dRefined - dCenter);
-                float edgeDamp = clamp(1.0 - edgeDiff * 2.5, 0.25, 1.0);
-                currentCoord = baseCoord + (currentCoord - baseCoord) * edgeDamp;
-
-                currentCoord = clamp(currentCoord, float2(0.0), maxCoord);
                 return uImage.eval(currentCoord);
             }
         """.trimIndent()
 
-        // Segmentador inteligente ML Kit (para separar el sujeto del cielo, humedad, salpicaduras y gotas)
         private val segmenter by lazy {
             val options = SubjectSegmenterOptions.Builder()
                 .enableForegroundBitmap()
@@ -111,7 +101,6 @@ class WeatherWallpaperService : WallpaperService() {
             SubjectSegmentation.getClient(options)
         }
 
-        // Sensores: Giroscopio (Rotation Vector) con respaldo a Acelerómetro
         private val sensorManager by lazy {
             getSystemService(Context.SENSOR_SERVICE) as SensorManager
         }
@@ -131,7 +120,6 @@ class WeatherWallpaperService : WallpaperService() {
 
         private val camera3D = Camera()
 
-        // Hasta 180 gotas cayendo
         private val drops = List(180) {
             val depth = Random.nextFloat()
             floatArrayOf(
@@ -142,7 +130,6 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
-        // 28 gotas resbalando por el cristal
         private val glassDrops = List(28) {
             floatArrayOf(
                 Random.nextFloat(),
@@ -153,17 +140,14 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
-        // Gotas escurriendo directamente sobre la silueta: x, y, life, speed, radius, trail
         private val subjectDrips = MutableList(30) {
             floatArrayOf(-1f, -1f, 0f, 0.003f, 3.5f, 16f)
         }
 
-        // Salpicaduras inteligentes sobre la silueta
         private val splashes = MutableList(35) {
             floatArrayOf(-1f, -1f, 0f, 10f)
         }
 
-        // Copos de nieve en 3 capas: x, y, radio, fase, capa (0=lejos, 1=medio, 2=cerca desenfocado)
         private val snowflakes = List(95) { i ->
             val layer = when {
                 i < 45 -> 0
@@ -184,7 +168,6 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
-        // Bancos de niebla en 3 capas
         private val fogBanks = List(18) { i ->
             val layer = i % 3
             val speed = when (layer) {
@@ -206,7 +189,6 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
-        // 85 estrellas sutiles solo en el tercio superior (cielo real)
         private val stars = List(85) {
             floatArrayOf(
                 Random.nextFloat(),
@@ -224,7 +206,7 @@ class WeatherWallpaperService : WallpaperService() {
             override fun run() {
                 drawFrame()
                 if (visible) {
-                    handler.postDelayed(this, 33) // ~30 FPS
+                    handler.postDelayed(this, 33)
                 }
             }
         }
@@ -452,7 +434,6 @@ class WeatherWallpaperService : WallpaperService() {
                     isDay = current.getInt("is_day")
                     precipitation = current.optDouble("precipitation", 0.0)
                 } catch (_: Exception) {
-                    // Mantiene el último estado si falla la red
                 }
             }
         }
@@ -500,7 +481,6 @@ class WeatherWallpaperService : WallpaperService() {
                 val isFoggy = activeCode == 45 || activeCode == 48
                 val isCloudy = activeCode == 2 || activeCode == 3
 
-                // Actualizar progresivamente el nivel de humedad
                 val isHeavy = isStorm || activePrecip >= 4.0 || activeCode in listOf(65, 82)
                 if (isRaining && !isSnowing) {
                     val wetRate = if (isHeavy) 0.0045f else 0.0022f
@@ -562,9 +542,7 @@ class WeatherWallpaperService : WallpaperService() {
                 val cal = Calendar.getInstance()
                 val hourFloat = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60f
 
-                // Progreso del sol (06:00 sale derecha -> 20:30 se pone izquierda)
                 val sunProgress = ((hourFloat - 6.0f) / 14.5f).coerceIn(0f, 1f)
-                // Progreso de la luna (20:30 sale derecha -> 06:00 se pone izquierda)
                 val nightHour = if (hourFloat >= 20.5f) hourFloat - 20.5f else hourFloat + 3.5f
                 val moonProgress = (nightHour / 9.5f).coerceIn(0f, 1f)
 
@@ -584,7 +562,7 @@ class WeatherWallpaperService : WallpaperService() {
 
                 val tintPaint = Paint()
 
-                // --- CAPA NOCTURNA (Cielo oscuro + Luna cruzando de derecha a izquierda) ---
+                // --- CAPA NOCTURNA ---
                 if (moonIntensity > 0.01f) {
                     tintPaint.shader = LinearGradient(
                         0f, 0f, 0f, h,
@@ -639,12 +617,11 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // --- CAPA DIURNA (Cielo azul iluminando pantalla + Sol con Lens Flare óptico real) ---
+                // --- CAPA DIURNA (Sin doble dibujo SRC_IN del sujeto para evitar siluetas fantasma) ---
                 if (sunIntensity > 0.01f && !isFoggy && !isStorm) {
                     val isClearForSun = mode == "sun" || activeCode == 0 || activeCode == 1 || activeCode == 2
                     val skyAlphaScale = if (isRaining || isCloudy) sunIntensity * 0.45f else sunIntensity
 
-                    // 1. Cielo azul progresivo
                     val skyPaint = Paint().apply {
                         shader = LinearGradient(
                             0f, 0f, 0f, h * 0.68f,
@@ -659,39 +636,12 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                     canvas.drawRect(0f, 0f, w, h, skyPaint)
 
-                    // Redibujar el sujeto (ej. la TMAX) con su color real encima del cielo azul
-                    val mask = subjectMask
-                    if (bmp != null && mask != null) {
-                        val scale = maxOf(w / bmp.width, h / bmp.height) * 1.08f
-                        val dx = (w - bmp.width * scale) / 2f + bgOffsetX
-                        val dy = (h - bmp.height * scale) / 2f + bgOffsetY
-                        val saveLayer = canvas.saveLayer(0f, 0f, w, h, null)
-                        val maskScale = maxOf(w / mask.width, h / mask.height) * 1.08f
-                        val mdx = (w - mask.width * maskScale) / 2f + bgOffsetX
-                        val mdy = (h - mask.height * maskScale) / 2f + bgOffsetY
-                        val mMat = Matrix().apply {
-                            setScale(maskScale, maskScale)
-                            postTranslate(mdx, mdy)
-                        }
-                        canvas.drawBitmap(mask, mMat, null)
-                        val srcInPaint = Paint().apply {
-                            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-                        }
-                        val bgMat = Matrix().apply {
-                            setScale(scale, scale)
-                            postTranslate(dx, dy)
-                        }
-                        canvas.drawBitmap(bmp, bgMat, srcInPaint)
-                        canvas.restoreToCount(saveLayer)
-                    }
-
                     if (isClearForSun && !isRaining) {
                         val sp = if (mode == "sun") 0.30f else sunProgress
                         val sunX = w * (1.06f - 1.12f * sp) + bgOffsetX * 0.4f
                         val sunArc = sin(sp * PI).toFloat()
                         val sunY = h * (0.42f - 0.18f * sunArc) + bgOffsetY * 0.4f
 
-                        // 2. Baño de luz solar cálida progresiva (iluminación ambiental de día)
                         tintPaint.shader = RadialGradient(
                             if (showCelestial) sunX else w * 0.5f,
                             if (showCelestial) sunY else h * 0.25f,
@@ -706,7 +656,6 @@ class WeatherWallpaperService : WallpaperService() {
                         )
                         canvas.drawRect(0f, 0f, w, h, tintPaint)
 
-                        // 3. Sol realista con Lens Flare óptico real
                         if (showCelestial) {
                             val pulse = 1.0f + sin(time * 0.6f) * 0.03f
 
@@ -837,7 +786,7 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawRect(0f, 0f, w, h, cloudPaint)
                 }
 
-                // 4. Efecto MOJADO PROGRESIVO sobre la silueta (sin poner el fondo en negro)
+                // 4. Efecto MOJADO PROGRESIVO sobre la silueta
                 val mask = subjectMask
                 if (bmp != null && mask != null && wetness > 0.01f) {
                     val maskScale = maxOf(w / mask.width, h / mask.height) * 1.08f
@@ -949,7 +898,6 @@ class WeatherWallpaperService : WallpaperService() {
                         }
                     }
 
-                    // Gotas resbalando directamente sobre la silueta
                     val dripTrailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         strokeCap = Paint.Cap.ROUND
                     }
@@ -1100,7 +1048,7 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 8. Nieve realista en 3 capas (enfocada al fondo, desenfocada delante tipo bokeh)
+                // 8. Nieve realista en 3 capas
                 if (isSnowing) {
                     val snowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
                     for (s in snowflakes) {
