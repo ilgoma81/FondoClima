@@ -50,6 +50,7 @@ class WeatherWallpaperService : WallpaperService() {
         private var weatherCode = 0
         private var isDay = 1
         private var precipitation = 0.0
+        private var cloudCover = 0.0
         private var lastFetch = 0L
 
         // Humedad progresiva de la silueta (0f = seco, 1f = empapado)
@@ -191,7 +192,7 @@ class WeatherWallpaperService : WallpaperService() {
         }
 
         // Cúmulos de nubes superiores en 3 capas (0=lejos suave, 1=medio, 2=cerca definido) con paso visible
-        private val cloudBanks = List(12) { i ->
+        private val cloudBanks = List(15) { i ->
             val layer = i % 3
             val speed = when (layer) {
                 0 -> 0.0012f + Random.nextFloat() * 0.0008f
@@ -199,14 +200,14 @@ class WeatherWallpaperService : WallpaperService() {
                 else -> 0.0038f + Random.nextFloat() * 0.0018f
             }
             val radius = when (layer) {
-                0 -> 0.15f + Random.nextFloat() * 0.04f
-                1 -> 0.11f + Random.nextFloat() * 0.03f
-                else -> 0.085f + Random.nextFloat() * 0.025f
+                0 -> 0.16f + Random.nextFloat() * 0.045f
+                1 -> 0.12f + Random.nextFloat() * 0.035f
+                else -> 0.092f + Random.nextFloat() * 0.030f
             }
             val yPos = when (layer) {
-                0 -> 0.04f + Random.nextFloat() * 0.07f
-                1 -> 0.08f + Random.nextFloat() * 0.08f
-                else -> 0.12f + Random.nextFloat() * 0.07f
+                0 -> 0.035f + Random.nextFloat() * 0.075f
+                1 -> 0.075f + Random.nextFloat() * 0.085f
+                else -> 0.115f + Random.nextFloat() * 0.080f
             }
             floatArrayOf(
                 Random.nextFloat() * 1.6f - 0.3f,
@@ -452,7 +453,7 @@ class WeatherWallpaperService : WallpaperService() {
             executor.execute {
                 try {
                     val (lat, lon) = getCoordinates()
-                    val urlStr = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=weather_code,is_day,precipitation"
+                    val urlStr = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=weather_code,is_day,precipitation,cloud_cover"
                     val conn = URL(urlStr).openConnection() as HttpURLConnection
                     conn.connectTimeout = 5000
                     conn.readTimeout = 5000
@@ -461,6 +462,7 @@ class WeatherWallpaperService : WallpaperService() {
                     weatherCode = current.getInt("weather_code")
                     isDay = current.getInt("is_day")
                     precipitation = current.optDouble("precipitation", 0.0)
+                    cloudCover = current.optDouble("cloud_cover", 0.0)
                 } catch (_: Exception) {
                 }
             }
@@ -488,6 +490,7 @@ class WeatherWallpaperService : WallpaperService() {
                 val prefs = getSharedPreferences("fondo_clima_prefs", Context.MODE_PRIVATE)
                 val mode = prefs.getString("weather_mode", "auto") ?: "auto"
                 val showCelestial = prefs.getBoolean("show_celestial", true)
+                val manualCloudIntensity = prefs.getFloat("cloud_intensity", 0.65f).coerceIn(0f, 1f)
 
                 val activeCode: Int
                 val activePrecip: Double
@@ -500,6 +503,7 @@ class WeatherWallpaperService : WallpaperService() {
                     "rain" -> { activeCode = 65; activePrecip = 5.0 }
                     "storm" -> { activeCode = 95; activePrecip = 6.0 }
                     "snow" -> { activeCode = 73; activePrecip = 0.0 }
+                    "cloudy", "clouds" -> { activeCode = 3; activePrecip = 0.0 }
                     else -> { activeCode = weatherCode; activePrecip = precipitation }
                 }
 
@@ -508,6 +512,20 @@ class WeatherWallpaperService : WallpaperService() {
                 val isSnowing = activeCode in 71..77 || activeCode in 85..86
                 val isFoggy = activeCode == 45 || activeCode == 48
                 val isCloudy = activeCode == 2 || activeCode == 3
+
+                // Factor de nubosidad (0f..1f) para graduar densidad y ambiente
+                val cloudFactor: Float = when {
+                    mode == "cloudy" || mode == "clouds" -> manualCloudIntensity.coerceIn(0.35f, 1f)
+                    mode == "auto" -> {
+                        val raw = (cloudCover / 100.0).toFloat().coerceIn(0f, 1f)
+                        when (activeCode) {
+                            2 -> raw.coerceIn(0.30f, 0.65f)
+                            3 -> raw.coerceIn(0.70f, 1.0f)
+                            else -> raw
+                        }
+                    }
+                    else -> 0.55f
+                }
 
                 val isHeavy = isStorm || activePrecip >= 4.0 || activeCode in listOf(65, 82)
                 if (isRaining && !isSnowing) {
@@ -633,7 +651,8 @@ class WeatherWallpaperService : WallpaperService() {
                             val sy = s[1] * h + fgOffsetY * 0.25f
                             val horizonFade = (1f - ((s[1] - 0.22f) / 0.16f).coerceIn(0f, 1f))
                             val twinkle = (sin((time * s[4] + s[3]).toDouble()).toFloat() + 1f) * 0.5f
-                            val alpha = ((75 + twinkle * 180) * horizonFade * moonIntensity).toInt().coerceIn(0, 255)
+                            val cloudStarScale = if (isCloudy) (1f - cloudFactor * 0.75f).coerceIn(0.15f, 1f) else 1f
+                            val alpha = ((75 + twinkle * 180) * horizonFade * moonIntensity * cloudStarScale).toInt().coerceIn(0, 255)
 
                             if (alpha > 8) {
                                 starPaint.color = Color.argb(alpha, 240, 248, 255)
@@ -642,7 +661,7 @@ class WeatherWallpaperService : WallpaperService() {
                         }
 
                         if (showCelestial) {
-                            val moonScale = if (isCloudy) 0.45f else 1.0f
+                            val moonScale = if (isCloudy) (0.72f - cloudFactor * 0.42f).coerceIn(0.25f, 0.85f) else 1.0f
                             val mp = if (mode == "night") 0.30f else moonProgress
                             val moonX = w * (1.06f - 1.12f * mp) + bgOffsetX * 0.35f
                             val moonArc = sin(mp * PI).toFloat()
@@ -827,22 +846,41 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 3. Cúmulos de nubes en paso por la parte superior (sin velo de niebla)
+                // 3. Cúmulos de nubes graduados por cloudFactor en la parte superior (sin velo de niebla)
                 if (isCloudy && !isFoggy && !isStorm) {
+                    val densityScale = (0.45f + cloudFactor * 0.75f).coerceIn(0.45f, 1.20f)
+
+                    // Oscurecimiento ambiental suave arriba cuando la nubosidad es alta
+                    if (sunIntensity > 0.05f) {
+                        val overcastTint = Paint().apply {
+                            shader = LinearGradient(
+                                0f, 0f, 0f, h * 0.34f,
+                                intArrayOf(
+                                    Color.argb((cloudFactor * 48f * sunIntensity).toInt().coerceIn(0, 56), 115, 128, 145),
+                                    Color.TRANSPARENT
+                                ),
+                                floatArrayOf(0f, 1f),
+                                Shader.TileMode.CLAMP
+                            )
+                        }
+                        canvas.drawRect(0f, 0f, w, h * 0.34f, overcastTint)
+                    }
+
                     if (showCelestial && sunIntensity > 0.05f && !isRaining) {
                         val sp = sunProgress
                         val sunX = w * (1.06f - 1.12f * sp) + bgOffsetX * 0.35f
                         val sunArc = sin(sp * PI).toFloat()
                         val sunY = h * (0.25f - 0.09f * sunArc) + bgOffsetY * 0.35f
+                        val sunDimFactor = (1.15f - cloudFactor * 0.65f).coerceIn(0.35f, 1.0f)
                         val sunDimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             shader = RadialGradient(
-                                sunX, sunY, w * 0.20f,
-                                Color.argb((95 * sunIntensity).toInt(), 255, 245, 215),
+                                sunX, sunY, w * 0.21f,
+                                Color.argb((98 * sunIntensity * sunDimFactor).toInt(), 255, 245, 215),
                                 Color.TRANSPARENT,
                                 Shader.TileMode.CLAMP
                             )
                         }
-                        canvas.drawCircle(sunX, sunY, w * 0.20f, sunDimPaint)
+                        canvas.drawCircle(sunX, sunY, w * 0.21f, sunDimPaint)
                     }
 
                     val lobePaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -857,16 +895,16 @@ class WeatherWallpaperService : WallpaperService() {
                             1 -> 4.0f
                             else -> 5.5f
                         }
-                        val topAlpha = when (layer) {
-                            0 -> 58
-                            1 -> 92
-                            else -> 124
-                        }
-                        val baseAlpha = when (layer) {
-                            0 -> 38
-                            1 -> 64
-                            else -> 88
-                        }
+                        val topAlpha = (when (layer) {
+                            0 -> 66f
+                            1 -> 108f
+                            else -> 146f
+                        } * densityScale).toInt().coerceIn(0, 210)
+                        val baseAlpha = (when (layer) {
+                            0 -> 44f
+                            1 -> 74f
+                            else -> 104f
+                        } * densityScale).toInt().coerceIn(0, 170)
 
                         for (c in cloudBanks) {
                             if (c[4].toInt() != layer) continue
@@ -874,39 +912,39 @@ class WeatherWallpaperService : WallpaperService() {
                             val bobY = sin((time * (0.16f + layer * 0.05f) + c[0] * 4f).toDouble()).toFloat() * bobAmp
                             val cx = c[0] * w + fgOffsetX * layerParallax
                             val cy = c[1] * h + bobY + fgOffsetY * layerParallax
-                            val r = c[2] * w
+                            val r = c[2] * w * (0.92f + cloudFactor * 0.22f)
 
-                            // Base suave inferior (da volumen sin parecer niebla)
+                            // Base suave inferior con algo más de volumen en días cubiertos
                             lobePaint.shader = RadialGradient(
-                                cx, cy + r * 0.28f, r * 1.45f,
-                                Color.argb(baseAlpha, 168, 179, 194),
+                                cx, cy + r * 0.28f, r * 1.48f,
+                                Color.argb(baseAlpha, 158, 170, 186),
                                 Color.TRANSPARENT,
                                 Shader.TileMode.CLAMP
                             )
                             canvas.drawOval(
-                                cx - r * 1.55f, cy - r * 0.15f,
-                                cx + r * 1.55f, cy + r * 0.85f,
+                                cx - r * 1.58f, cy - r * 0.15f,
+                                cx + r * 1.58f, cy + r * 0.88f,
                                 lobePaint
                             )
 
                             // Lóbulos de cúmulo (izquierda, centro alto, derecha)
                             val offsets = arrayOf(
-                                Pair(-r * 0.82f, r * 0.08f),
-                                Pair(-r * 0.18f, -r * 0.24f),
+                                Pair(-r * 0.84f, r * 0.08f),
+                                Pair(-r * 0.18f, -r * 0.26f),
                                 Pair(r * 0.48f, -r * 0.08f),
-                                Pair(r * 0.96f, r * 0.14f)
+                                Pair(r * 0.98f, r * 0.14f)
                             )
-                            val scales = floatArrayOf(0.88f, 1.12f, 0.96f, 0.76f)
+                            val scales = floatArrayOf(0.90f, 1.16f, 0.98f, 0.78f)
 
                             for (k in offsets.indices) {
                                 val lx = cx + offsets[k].first
                                 val ly = cy + offsets[k].second
                                 val lr = r * scales[k]
                                 lobePaint.shader = RadialGradient(
-                                    lx, ly - lr * 0.12f, lr * 1.15f,
+                                    lx, ly - lr * 0.12f, lr * 1.16f,
                                     intArrayOf(
                                         Color.argb(topAlpha, 238, 243, 249),
-                                        Color.argb((topAlpha * 0.45f).toInt(), 204, 213, 225),
+                                        Color.argb((topAlpha * 0.46f).toInt(), 198, 208, 222),
                                         Color.TRANSPARENT
                                     ),
                                     floatArrayOf(0f, 0.56f, 1f),
@@ -915,13 +953,13 @@ class WeatherWallpaperService : WallpaperService() {
                                 canvas.drawCircle(lx, ly, lr, lobePaint)
                             }
 
-                            c[0] += c[3]
+                            c[0] += c[3] * (0.85f + cloudFactor * 0.35f)
                             if (c[0] > 1.55f) {
                                 c[0] = -0.55f
                                 c[1] = when (layer) {
-                                    0 -> 0.04f + Random.nextFloat() * 0.07f
-                                    1 -> 0.08f + Random.nextFloat() * 0.08f
-                                    else -> 0.12f + Random.nextFloat() * 0.07f
+                                    0 -> 0.035f + Random.nextFloat() * 0.075f
+                                    1 -> 0.075f + Random.nextFloat() * 0.085f
+                                    else -> 0.115f + Random.nextFloat() * 0.080f
                                 }
                             }
                         }
