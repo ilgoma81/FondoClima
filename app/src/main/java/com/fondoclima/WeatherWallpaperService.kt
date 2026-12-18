@@ -1,4 +1,5 @@
 package com.fondoclima
+
 ​import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
