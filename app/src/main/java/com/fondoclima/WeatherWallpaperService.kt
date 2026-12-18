@@ -280,7 +280,7 @@ class WeatherWallpaperService : WallpaperService() {
                     backgroundBitmap = bmp
                     subjectMask = null
                     depthRuntimeShader = null
-                    wetness = 0f // Reiniciar humedad al cambiar de foto
+                    wetness = 0f
                     if (bmp != null) {
                         detectSubjectMask(bmp)
                     }
@@ -477,7 +477,7 @@ class WeatherWallpaperService : WallpaperService() {
                 val isFoggy = activeCode == 45 || activeCode == 48
                 val isCloudy = activeCode == 2 || activeCode == 3
 
-                // Actualizar progresivamente el nivel de humedad (se empapa en ~12 s, se seca en ~20 s)
+                // Actualizar progresivamente el nivel de humedad
                 val isHeavy = isStorm || activePrecip >= 4.0 || activeCode in listOf(65, 82)
                 if (isRaining && !isSnowing) {
                     val wetRate = if (isHeavy) 0.0045f else 0.0022f
@@ -498,7 +498,7 @@ class WeatherWallpaperService : WallpaperService() {
                 val bmp = backgroundBitmap
                 val depth = depthBitmap
 
-                // 1. Foto principal con Shader Espacial (hardware canvas) o respaldo limpio con zoom 1.04f
+                // 1. Foto principal con Shader Espacial o respaldo limpio con zoom 1.04f
                 if (bmp != null) {
                     var usedShader = false
                     if (depth != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -535,142 +535,133 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawColor(Color.parseColor("#1a1f2c"))
                 }
 
-                // 2. Atmósfera dinámica (amanecer, día con cielo azul + sol real, atardecer, noche cerrada con luna baja)
-                val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-                // Si el usuario fuerza "sun", ignoramos la hora del reloj para mostrar siempre sol y cielo azul
-                val isForcedSun = mode == "sun"
-                val isSunrise = !isForcedSun && activeIsDay == 1 && hour in 6..8
-                val isSunset = !isForcedSun && activeIsDay == 1 && hour in 18..20
+                // 2. CICLO SOLAR PROGRESIVO (de noche con luna -> sol flojo azulado -> sol fuerte a plena luz)
+                val cal = Calendar.getInstance()
+                val hourFloat = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60f
 
-                val tintPaint = Paint()
-                when {
-                    activeIsDay == 0 -> {
-                        tintPaint.shader = LinearGradient(
-                            0f, 0f, 0f, h,
-                            intArrayOf(
-                                Color.argb(235, 3, 6, 18),
-                                Color.argb(200, 6, 12, 30),
-                                Color.argb(110, 10, 16, 36)
-                            ),
-                            floatArrayOf(0f, 0.50f, 1f),
-                            Shader.TileMode.CLAMP
-                        )
-                        canvas.drawRect(0f, 0f, w, h, tintPaint)
-
-                        if (!isFoggy && !isStorm) {
-                            val moonX = w * 0.78f + bgOffsetX * 0.35f
-                            val moonY = h * 0.34f + bgOffsetY * 0.35f
-                            val moonHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                shader = RadialGradient(
-                                    moonX, moonY, w * 0.25f,
-                                    Color.argb(95, 200, 225, 255),
-                                    Color.TRANSPARENT,
-                                    Shader.TileMode.CLAMP
-                                )
-                            }
-                            canvas.drawCircle(moonX, moonY, w * 0.25f, moonHalo)
-
-                            val moonCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = Color.argb(245, 245, 250, 255)
-                            }
-                            canvas.drawCircle(moonX, moonY, w * 0.048f, moonCore)
-
-                            val starPaint = Paint().apply { isAntiAlias = true }
-                            for (s in stars) {
-                                if (isPointOnSubject(s[0], s[1])) continue
-
-                                val sx = s[0] * w + fgOffsetX * 0.25f
-                                val sy = s[1] * h + fgOffsetY * 0.25f
-                                val horizonFade = (1f - ((s[1] - 0.22f) / 0.16f).coerceIn(0f, 1f))
-                                val twinkle = (sin((time * s[4] + s[3]).toDouble()).toFloat() + 1f) * 0.5f
-                                val alpha = ((75 + twinkle * 180) * horizonFade).toInt().coerceIn(0, 255)
-
-                                if (alpha > 8) {
-                                    starPaint.color = Color.argb(alpha, 240, 248, 255)
-                                    canvas.drawCircle(sx, sy, s[2], starPaint)
-                                }
-                            }
+                val sunIntensity: Float = when (mode) {
+                    "sun" -> 1.0f
+                    "night" -> 0.0f
+                    else -> {
+                        when {
+                            hourFloat < 6.0f || hourFloat >= 20.5f -> 0.0f
+                            hourFloat < 9.0f -> ((hourFloat - 6.0f) / 3.0f).coerceIn(0f, 1f)   // Amanecer progresivo (0 -> 1)
+                            hourFloat <= 17.5f -> 1.0f                                          // Día pleno
+                            else -> ((20.5f - hourFloat) / 3.0f).coerceIn(0f, 1f)               // Atardecer progresivo (1 -> 0)
                         }
                     }
+                }
+                val moonIntensity = (1.0f - sunIntensity * 1.8f).coerceIn(0f, 1f)
 
-                    isSunrise -> {
-                        tintPaint.shader = LinearGradient(
-                            0f, 0f, 0f, h,
-                            intArrayOf(
-                                Color.argb(55, 110, 95, 165),
-                                Color.argb(65, 255, 170, 145),
-                                Color.argb(20, 255, 210, 160)
-                            ),
-                            floatArrayOf(0f, 0.42f, 1f),
-                            Shader.TileMode.CLAMP
-                        )
-                        canvas.drawRect(0f, 0f, w, h, tintPaint)
-                    }
+                val tintPaint = Paint()
 
-                    isSunset -> {
-                        tintPaint.shader = LinearGradient(
-                            0f, 0f, 0f, h,
-                            intArrayOf(
-                                Color.argb(65, 95, 65, 130),
-                                Color.argb(80, 255, 140, 65),
-                                Color.argb(25, 255, 185, 95)
-                            ),
-                            floatArrayOf(0f, 0.45f, 1f),
-                            Shader.TileMode.CLAMP
-                        )
-                        canvas.drawRect(0f, 0f, w, h, tintPaint)
-                    }
+                // --- CAPA NOCTURNA (Luna y estrellas se desvanecen suavemente) ---
+                if (moonIntensity > 0.01f) {
+                    tintPaint.shader = LinearGradient(
+                        0f, 0f, 0f, h,
+                        intArrayOf(
+                            Color.argb((235 * moonIntensity).toInt(), 3, 6, 18),
+                            Color.argb((200 * moonIntensity).toInt(), 6, 12, 30),
+                            Color.argb((110 * moonIntensity).toInt(), 10, 16, 36)
+                        ),
+                        floatArrayOf(0f, 0.50f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    canvas.drawRect(0f, 0f, w, h, tintPaint)
 
-                    isForcedSun || activeCode == 0 || activeCode == 1 -> {
-                        // 1. Cielo diurno azul luminoso (tapa el cielo oscuro de la foto)
-                        val skyPaint = Paint().apply {
-                            shader = LinearGradient(
-                                0f, 0f, 0f, h * 0.68f,
-                                intArrayOf(
-                                    Color.argb(220, 56, 152, 236),
-                                    Color.argb(165, 125, 198, 250),
-                                    Color.argb(0, 200, 230, 255)
-                                ),
-                                floatArrayOf(0f, 0.52f, 1f),
+                    if (!isFoggy && !isStorm) {
+                        val moonX = w * 0.78f + bgOffsetX * 0.35f
+                        val moonY = h * 0.34f + bgOffsetY * 0.35f
+                        val moonHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            shader = RadialGradient(
+                                moonX, moonY, w * 0.25f,
+                                Color.argb((95 * moonIntensity).toInt(), 200, 225, 255),
+                                Color.TRANSPARENT,
                                 Shader.TileMode.CLAMP
                             )
                         }
-                        canvas.drawRect(0f, 0f, w, h, skyPaint)
+                        canvas.drawCircle(moonX, moonY, w * 0.25f, moonHalo)
 
-                        // Redibujar el sujeto (ej. la TMAX) con su color real encima del cielo azul
-                        val mask = subjectMask
-                        if (bmp != null && mask != null) {
-                            val scale = maxOf(w / bmp.width, h / bmp.height) * 1.04f
-                            val dx = (w - bmp.width * scale) / 2f + bgOffsetX
-                            val dy = (h - bmp.height * scale) / 2f + bgOffsetY
-                            val saveLayer = canvas.saveLayer(0f, 0f, w, h, null)
-                            val maskScale = maxOf(w / mask.width, h / mask.height) * 1.04f
-                            val mdx = (w - mask.width * maskScale) / 2f + bgOffsetX
-                            val mdy = (h - mask.height * maskScale) / 2f + bgOffsetY
-                            val mMat = Matrix().apply {
-                                setScale(maskScale, maskScale)
-                                postTranslate(mdx, mdy)
-                            }
-                            canvas.drawBitmap(mask, mMat, null)
-                            val srcInPaint = Paint().apply {
-                                xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-                            }
-                            val bgMat = Matrix().apply {
-                                setScale(scale, scale)
-                                postTranslate(dx, dy)
-                            }
-                            canvas.drawBitmap(bmp, bgMat, srcInPaint)
-                            canvas.restoreToCount(saveLayer)
+                        val moonCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.argb((245 * moonIntensity).toInt(), 245, 250, 255)
                         }
+                        canvas.drawCircle(moonX, moonY, w * 0.048f, moonCore)
 
-                        // 2. Baño de luz solar cálida
+                        val starPaint = Paint().apply { isAntiAlias = true }
+                        for (s in stars) {
+                            if (isPointOnSubject(s[0], s[1])) continue
+
+                            val sx = s[0] * w + fgOffsetX * 0.25f
+                            val sy = s[1] * h + fgOffsetY * 0.25f
+                            val horizonFade = (1f - ((s[1] - 0.22f) / 0.16f).coerceIn(0f, 1f))
+                            val twinkle = (sin((time * s[4] + s[3]).toDouble()).toFloat() + 1f) * 0.5f
+                            val alpha = ((75 + twinkle * 180) * horizonFade * moonIntensity).toInt().coerceIn(0, 255)
+
+                            if (alpha > 8) {
+                                starPaint.color = Color.argb(alpha, 240, 248, 255)
+                                canvas.drawCircle(sx, sy, s[2], starPaint)
+                            }
+                        }
+                    }
+                }
+
+                // --- CAPA DIURNA (Cielo azulado + sol que va subiendo de intensidad progresivamente) ---
+                if (sunIntensity > 0.01f && !isFoggy && !isStorm) {
+                    val isClearForSun = mode == "sun" || activeCode == 0 || activeCode == 1 || activeCode == 2
+                    val skyAlphaScale = if (isRaining || isCloudy) sunIntensity * 0.45f else sunIntensity
+
+                    // 1. Cielo azul progresivo (tapa el cielo oscuro según la hora)
+                    val skyPaint = Paint().apply {
+                        shader = LinearGradient(
+                            0f, 0f, 0f, h * 0.68f,
+                            intArrayOf(
+                                Color.argb((220 * skyAlphaScale).toInt().coerceIn(0, 220), 56, 152, 236),
+                                Color.argb((165 * skyAlphaScale).toInt().coerceIn(0, 165), 125, 198, 250),
+                                Color.argb(0, 200, 230, 255)
+                            ),
+                            floatArrayOf(0f, 0.52f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawRect(0f, 0f, w, h, skyPaint)
+
+                    // Redibujar el sujeto (ej. la TMAX) con su color real encima del cielo azul
+                    val mask = subjectMask
+                    if (bmp != null && mask != null) {
+                        val scale = maxOf(w / bmp.width, h / bmp.height) * 1.04f
+                        val dx = (w - bmp.width * scale) / 2f + bgOffsetX
+                        val dy = (h - bmp.height * scale) / 2f + bgOffsetY
+                        val saveLayer = canvas.saveLayer(0f, 0f, w, h, null)
+                        val maskScale = maxOf(w / mask.width, h / mask.height) * 1.04f
+                        val mdx = (w - mask.width * maskScale) / 2f + bgOffsetX
+                        val mdy = (h - mask.height * maskScale) / 2f + bgOffsetY
+                        val mMat = Matrix().apply {
+                            setScale(maskScale, maskScale)
+                            postTranslate(mdx, mdy)
+                        }
+                        canvas.drawBitmap(mask, mMat, null)
+                        val srcInPaint = Paint().apply {
+                            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+                        }
+                        val bgMat = Matrix().apply {
+                            setScale(scale, scale)
+                            postTranslate(dx, dy)
+                        }
+                        canvas.drawBitmap(bmp, bgMat, srcInPaint)
+                        canvas.restoreToCount(saveLayer)
+                    }
+
+                    if (isClearForSun && !isRaining) {
+                        // El sol sube suavemente desde el horizonte (h*0.38f) hasta su punto alto (h*0.28f)
                         val sunX = w * 0.78f + bgOffsetX * 0.4f
-                        val sunY = h * 0.28f + bgOffsetY * 0.4f
+                        val sunY = h * (0.38f - 0.10f * sunIntensity) + bgOffsetY * 0.4f
+
+                        // 2. Baño de luz solar cálida progresiva
                         tintPaint.shader = RadialGradient(
                             sunX, sunY, w * 1.25f,
                             intArrayOf(
-                                Color.argb(150, 255, 245, 195),
-                                Color.argb(65, 255, 210, 125),
+                                Color.argb((150 * sunIntensity).toInt(), 255, 245, 195),
+                                Color.argb((65 * sunIntensity).toInt(), 255, 210, 125),
                                 Color.TRANSPARENT
                             ),
                             floatArrayOf(0f, 0.45f, 1f),
@@ -678,7 +669,7 @@ class WeatherWallpaperService : WallpaperService() {
                         )
                         canvas.drawRect(0f, 0f, w, h, tintPaint)
 
-                        // 3. Rayos solares suaves girando lentamente
+                        // 3. Rayos solares suaves girando lentamente (brillan cada vez más)
                         val rayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             strokeCap = Paint.Cap.ROUND
                         }
@@ -690,7 +681,7 @@ class WeatherWallpaperService : WallpaperService() {
                             canvas.rotate(i * 45f)
                             rayPaint.shader = LinearGradient(
                                 0f, 0f, w * 0.52f, 0f,
-                                Color.argb(55, 255, 248, 210),
+                                Color.argb((55 * sunIntensity).toInt(), 255, 248, 210),
                                 Color.TRANSPARENT,
                                 Shader.TileMode.CLAMP
                             )
@@ -700,11 +691,11 @@ class WeatherWallpaperService : WallpaperService() {
                         }
                         canvas.restore()
 
-                        // 4. Halo solar y disco brillante
+                        // 4. Halo solar y disco brillante progresivo
                         val innerHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             shader = RadialGradient(
                                 sunX, sunY, w * 0.26f,
-                                Color.argb(215, 255, 250, 215),
+                                Color.argb((215 * sunIntensity).toInt(), 255, 250, 215),
                                 Color.TRANSPARENT,
                                 Shader.TileMode.CLAMP
                             )
@@ -712,9 +703,9 @@ class WeatherWallpaperService : WallpaperService() {
                         canvas.drawCircle(sunX, sunY, w * 0.26f, innerHalo)
 
                         val sunCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.argb(255, 255, 253, 240)
+                            color = Color.argb((255 * sunIntensity).toInt().coerceIn(0, 255), 255, 253, 240)
                         }
-                        canvas.drawCircle(sunX, sunY, w * 0.06f, sunCore)
+                        canvas.drawCircle(sunX, sunY, w * (0.045f + 0.015f * sunIntensity), sunCore)
                     }
                 }
 
@@ -840,7 +831,7 @@ class WeatherWallpaperService : WallpaperService() {
                         }
                     }
 
-                    // Gotas resbalando directamente sobre la silueta (solo cuando ya empieza a estar húmeda)
+                    // Gotas resbalando directamente sobre la silueta
                     val dripTrailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         strokeCap = Paint.Cap.ROUND
                     }
@@ -1012,13 +1003,11 @@ class WeatherWallpaperService : WallpaperService() {
 
                         when (layer) {
                             0 -> {
-                                // Fondo: pequeños, nítidos y suaves
                                 snowPaint.shader = null
                                 snowPaint.color = Color.argb(130, 235, 245, 255)
                                 canvas.drawCircle(x, y, r, snowPaint)
                             }
                             1 -> {
-                                // Medio: borde ligeramente suave
                                 snowPaint.shader = RadialGradient(
                                     x, y, r * 1.4f,
                                     Color.argb(215, 255, 255, 255),
@@ -1028,7 +1017,6 @@ class WeatherWallpaperService : WallpaperService() {
                                 canvas.drawCircle(x, y, r * 1.4f, snowPaint)
                             }
                             else -> {
-                                // Primer plano: copos grandes muy desenfocados (efecto bokeh)
                                 snowPaint.shader = RadialGradient(
                                     x, y, r * 1.8f,
                                     Color.argb(145, 245, 250, 255),
