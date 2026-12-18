@@ -26,6 +26,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Calendar
 import java.util.concurrent.Executors
+import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -135,7 +136,7 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
-        // Gotas escurriendo directamente sobre la silueta (persona/moto): x, y, life, speed, radius, trail
+        // Gotas escurriendo directamente sobre la silueta: x, y, life, speed, radius, trail
         private val subjectDrips = MutableList(30) {
             floatArrayOf(-1f, -1f, 0f, 0.003f, 3.5f, 16f)
         }
@@ -148,9 +149,9 @@ class WeatherWallpaperService : WallpaperService() {
         // Copos de nieve en 3 capas: x, y, radio, fase, capa (0=lejos, 1=medio, 2=cerca desenfocado)
         private val snowflakes = List(95) { i ->
             val layer = when {
-                i < 45 -> 0 // Fondo (pequeños y nítidos)
-                i < 80 -> 1 // Medio
-                else -> 2   // Primer plano (grandes y desenfocados tipo bokeh)
+                i < 45 -> 0
+                i < 80 -> 1
+                else -> 2
             }
             val radius = when (layer) {
                 0 -> 2.0f + Random.nextFloat() * 2.2f
@@ -455,20 +456,20 @@ class WeatherWallpaperService : WallpaperService() {
 
                 val prefs = getSharedPreferences("fondo_clima_prefs", Context.MODE_PRIVATE)
                 val mode = prefs.getString("weather_mode", "auto") ?: "auto"
+                val showCelestial = prefs.getBoolean("show_celestial", true)
 
                 val activeCode: Int
-                val activeIsDay: Int
                 val activePrecip: Double
 
                 when (mode) {
-                    "sun" -> { activeCode = 0; activeIsDay = 1; activePrecip = 0.0 }
-                    "night" -> { activeCode = 0; activeIsDay = 0; activePrecip = 0.0 }
-                    "fog" -> { activeCode = 45; activeIsDay = 1; activePrecip = 0.0 }
-                    "drizzle" -> { activeCode = 51; activeIsDay = 1; activePrecip = 0.4 }
-                    "rain" -> { activeCode = 65; activeIsDay = 1; activePrecip = 5.0 }
-                    "storm" -> { activeCode = 95; activeIsDay = 0; activePrecip = 6.0 }
-                    "snow" -> { activeCode = 73; activeIsDay = 1; activePrecip = 0.0 }
-                    else -> { activeCode = weatherCode; activeIsDay = isDay; activePrecip = precipitation }
+                    "sun" -> { activeCode = 0; activePrecip = 0.0 }
+                    "night" -> { activeCode = 0; activePrecip = 0.0 }
+                    "fog" -> { activeCode = 45; activePrecip = 0.0 }
+                    "drizzle" -> { activeCode = 51; activePrecip = 0.4 }
+                    "rain" -> { activeCode = 65; activePrecip = 5.0 }
+                    "storm" -> { activeCode = 95; activePrecip = 6.0 }
+                    "snow" -> { activeCode = 73; activePrecip = 0.0 }
+                    else -> { activeCode = weatherCode; activePrecip = precipitation }
                 }
 
                 val isStorm = activeCode >= 95
@@ -535,9 +536,15 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawColor(Color.parseColor("#1a1f2c"))
                 }
 
-                // 2. CICLO SOLAR PROGRESIVO (de noche con luna -> sol flojo azulado -> sol fuerte a plena luz)
+                // 2. CICLO SOLAR Y LUNAR PROGRESIVO (derecha -> arco arriba -> izquierda)
                 val cal = Calendar.getInstance()
                 val hourFloat = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60f
+
+                // Progreso del sol (06:00 sale derecha -> 20:30 se pone izquierda)
+                val sunProgress = ((hourFloat - 6.0f) / 14.5f).coerceIn(0f, 1f)
+                // Progreso de la luna (20:30 sale derecha -> 06:00 se pone izquierda)
+                val nightHour = if (hourFloat >= 20.5f) hourFloat - 20.5f else hourFloat + 3.5f
+                val moonProgress = (nightHour / 9.5f).coerceIn(0f, 1f)
 
                 val sunIntensity: Float = when (mode) {
                     "sun" -> 1.0f
@@ -545,9 +552,9 @@ class WeatherWallpaperService : WallpaperService() {
                     else -> {
                         when {
                             hourFloat < 6.0f || hourFloat >= 20.5f -> 0.0f
-                            hourFloat < 9.0f -> ((hourFloat - 6.0f) / 3.0f).coerceIn(0f, 1f)   // Amanecer progresivo (0 -> 1)
-                            hourFloat <= 17.5f -> 1.0f                                          // Día pleno
-                            else -> ((20.5f - hourFloat) / 3.0f).coerceIn(0f, 1f)               // Atardecer progresivo (1 -> 0)
+                            hourFloat < 9.0f -> ((hourFloat - 6.0f) / 3.0f).coerceIn(0f, 1f)
+                            hourFloat <= 17.5f -> 1.0f
+                            else -> ((20.5f - hourFloat) / 3.0f).coerceIn(0f, 1f)
                         }
                     }
                 }
@@ -555,7 +562,7 @@ class WeatherWallpaperService : WallpaperService() {
 
                 val tintPaint = Paint()
 
-                // --- CAPA NOCTURNA (Luna y estrellas se desvanecen suavemente) ---
+                // --- CAPA NOCTURNA (Cielo oscuro + Luna cruzando de derecha a izquierda) ---
                 if (moonIntensity > 0.01f) {
                     tintPaint.shader = LinearGradient(
                         0f, 0f, 0f, h,
@@ -570,23 +577,6 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawRect(0f, 0f, w, h, tintPaint)
 
                     if (!isFoggy && !isStorm) {
-                        val moonX = w * 0.78f + bgOffsetX * 0.35f
-                        val moonY = h * 0.34f + bgOffsetY * 0.35f
-                        val moonHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            shader = RadialGradient(
-                                moonX, moonY, w * 0.25f,
-                                Color.argb((95 * moonIntensity).toInt(), 200, 225, 255),
-                                Color.TRANSPARENT,
-                                Shader.TileMode.CLAMP
-                            )
-                        }
-                        canvas.drawCircle(moonX, moonY, w * 0.25f, moonHalo)
-
-                        val moonCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.argb((245 * moonIntensity).toInt(), 245, 250, 255)
-                        }
-                        canvas.drawCircle(moonX, moonY, w * 0.048f, moonCore)
-
                         val starPaint = Paint().apply { isAntiAlias = true }
                         for (s in stars) {
                             if (isPointOnSubject(s[0], s[1])) continue
@@ -602,15 +592,37 @@ class WeatherWallpaperService : WallpaperService() {
                                 canvas.drawCircle(sx, sy, s[2], starPaint)
                             }
                         }
+
+                        if (showCelestial) {
+                            val mp = if (mode == "night") 0.30f else moonProgress
+                            val moonX = w * (1.06f - 1.12f * mp) + bgOffsetX * 0.35f
+                            val moonArc = sin(mp * PI).toFloat()
+                            val moonY = h * (0.42f - 0.20f * moonArc) + bgOffsetY * 0.35f
+
+                            val moonHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                shader = RadialGradient(
+                                    moonX, moonY, w * 0.25f,
+                                    Color.argb((95 * moonIntensity).toInt(), 200, 225, 255),
+                                    Color.TRANSPARENT,
+                                    Shader.TileMode.CLAMP
+                                )
+                            }
+                            canvas.drawCircle(moonX, moonY, w * 0.25f, moonHalo)
+
+                            val moonCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = Color.argb((245 * moonIntensity).toInt(), 245, 250, 255)
+                            }
+                            canvas.drawCircle(moonX, moonY, w * 0.048f, moonCore)
+                        }
                     }
                 }
 
-                // --- CAPA DIURNA (Cielo azulado + sol que va subiendo de intensidad progresivamente) ---
+                // --- CAPA DIURNA (Cielo azul iluminando pantalla + Sol cruzando de derecha a izquierda) ---
                 if (sunIntensity > 0.01f && !isFoggy && !isStorm) {
                     val isClearForSun = mode == "sun" || activeCode == 0 || activeCode == 1 || activeCode == 2
                     val skyAlphaScale = if (isRaining || isCloudy) sunIntensity * 0.45f else sunIntensity
 
-                    // 1. Cielo azul progresivo (tapa el cielo oscuro según la hora)
+                    // 1. Cielo azul progresivo (siempre activo aunque ocultes el disco del sol)
                     val skyPaint = Paint().apply {
                         shader = LinearGradient(
                             0f, 0f, 0f, h * 0.68f,
@@ -652,16 +664,19 @@ class WeatherWallpaperService : WallpaperService() {
                     }
 
                     if (isClearForSun && !isRaining) {
-                        // El sol sube suavemente desde el horizonte (h*0.38f) hasta su punto alto (h*0.28f)
-                        val sunX = w * 0.78f + bgOffsetX * 0.4f
-                        val sunY = h * (0.38f - 0.10f * sunIntensity) + bgOffsetY * 0.4f
+                        val sp = if (mode == "sun") 0.30f else sunProgress
+                        val sunX = w * (1.06f - 1.12f * sp) + bgOffsetX * 0.4f
+                        val sunArc = sin(sp * PI).toFloat()
+                        val sunY = h * (0.42f - 0.18f * sunArc) + bgOffsetY * 0.4f
 
-                        // 2. Baño de luz solar cálida progresiva
+                        // 2. Baño de luz solar cálida progresiva (ilumina el cielo aunque ocultes el disco)
                         tintPaint.shader = RadialGradient(
-                            sunX, sunY, w * 1.25f,
+                            if (showCelestial) sunX else w * 0.5f,
+                            if (showCelestial) sunY else h * 0.25f,
+                            w * 1.25f,
                             intArrayOf(
-                                Color.argb((150 * sunIntensity).toInt(), 255, 245, 195),
-                                Color.argb((65 * sunIntensity).toInt(), 255, 210, 125),
+                                Color.argb((140 * sunIntensity).toInt(), 255, 245, 195),
+                                Color.argb((60 * sunIntensity).toInt(), 255, 210, 125),
                                 Color.TRANSPARENT
                             ),
                             floatArrayOf(0f, 0.45f, 1f),
@@ -669,43 +684,44 @@ class WeatherWallpaperService : WallpaperService() {
                         )
                         canvas.drawRect(0f, 0f, w, h, tintPaint)
 
-                        // 3. Rayos solares suaves girando lentamente (brillan cada vez más)
-                        val rayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            strokeCap = Paint.Cap.ROUND
-                        }
-                        canvas.save()
-                        canvas.translate(sunX, sunY)
-                        canvas.rotate(time * 0.8f)
-                        for (i in 0 until 8) {
+                        // 3. Rayos, halo y disco solar (solo si el interruptor está activado)
+                        if (showCelestial) {
+                            val rayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                strokeCap = Paint.Cap.ROUND
+                            }
                             canvas.save()
-                            canvas.rotate(i * 45f)
-                            rayPaint.shader = LinearGradient(
-                                0f, 0f, w * 0.52f, 0f,
-                                Color.argb((55 * sunIntensity).toInt(), 255, 248, 210),
-                                Color.TRANSPARENT,
-                                Shader.TileMode.CLAMP
-                            )
-                            rayPaint.strokeWidth = 28f
-                            canvas.drawLine(w * 0.05f, 0f, w * 0.52f, 0f, rayPaint)
+                            canvas.translate(sunX, sunY)
+                            canvas.rotate(time * 0.8f)
+                            for (i in 0 until 8) {
+                                canvas.save()
+                                canvas.rotate(i * 45f)
+                                rayPaint.shader = LinearGradient(
+                                    0f, 0f, w * 0.52f, 0f,
+                                    Color.argb((55 * sunIntensity).toInt(), 255, 248, 210),
+                                    Color.TRANSPARENT,
+                                    Shader.TileMode.CLAMP
+                                )
+                                rayPaint.strokeWidth = 28f
+                                canvas.drawLine(w * 0.05f, 0f, w * 0.52f, 0f, rayPaint)
+                                canvas.restore()
+                            }
                             canvas.restore()
-                        }
-                        canvas.restore()
 
-                        // 4. Halo solar y disco brillante progresivo
-                        val innerHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            shader = RadialGradient(
-                                sunX, sunY, w * 0.26f,
-                                Color.argb((215 * sunIntensity).toInt(), 255, 250, 215),
-                                Color.TRANSPARENT,
-                                Shader.TileMode.CLAMP
-                            )
-                        }
-                        canvas.drawCircle(sunX, sunY, w * 0.26f, innerHalo)
+                            val innerHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                shader = RadialGradient(
+                                    sunX, sunY, w * 0.26f,
+                                    Color.argb((215 * sunIntensity).toInt(), 255, 250, 215),
+                                    Color.TRANSPARENT,
+                                    Shader.TileMode.CLAMP
+                                )
+                            }
+                            canvas.drawCircle(sunX, sunY, w * 0.26f, innerHalo)
 
-                        val sunCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.argb((255 * sunIntensity).toInt().coerceIn(0, 255), 255, 253, 240)
+                            val sunCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = Color.argb((255 * sunIntensity).toInt().coerceIn(0, 255), 255, 253, 240)
+                            }
+                            canvas.drawCircle(sunX, sunY, w * (0.045f + 0.015f * sunIntensity), sunCore)
                         }
-                        canvas.drawCircle(sunX, sunY, w * (0.045f + 0.015f * sunIntensity), sunCore)
                     }
                 }
 
@@ -733,7 +749,6 @@ class WeatherWallpaperService : WallpaperService() {
                         canvas.concat(camMatrix)
                     }
 
-                    // 4a. Oscurecimiento progresivo seguro (respeta la transparencia del fondo)
                     val darkenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         alpha = (wetness * 65f).toInt().coerceIn(0, 75)
                         colorFilter = PorterDuffColorFilter(
@@ -743,7 +758,6 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                     canvas.drawBitmap(mask, subjectMatrix, darkenPaint)
 
-                    // 4b. Brillo húmedo sutil reflejando la luz del cielo
                     val wetSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         alpha = (wetness * 36f).toInt().coerceIn(0, 44)
                         colorFilter = PorterDuffColorFilter(
