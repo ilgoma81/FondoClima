@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -64,7 +65,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Pedir permiso de ubicación si aún no está concedido
         val fineGranted = ContextCompat.checkSelfPermission(
             this, Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
@@ -81,7 +81,6 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        // Fondo oscuro elegante con degradado
         val rootBg = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(
@@ -215,18 +214,32 @@ class MainActivity : AppCompatActivity() {
         mediaCard.addView(btnDeleteDepth)
         container.addView(mediaCard, marginParams(bottom = 18))
 
-        // --- TARJETA DE CLIMA ---
+        // --- TARJETA DE SOL, LUNA Y CLIMA ---
         val weatherCard = createCard().apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
-        weatherCard.addView(sectionHeader("Modo de clima"))
+        weatherCard.addView(sectionHeader("Ciclo solar y clima"))
 
         val prefs = getSharedPreferences("fondo_clima_prefs", Context.MODE_PRIVATE)
+        val showCelestial = prefs.getBoolean("show_celestial", true)
+
+        val switchCelestial = Switch(this).apply {
+            text = "Mostrar Sol y Luna en el cielo"
+            textSize = 14f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            isChecked = showCelestial
+            setPadding(0, dp(10), 0, dp(10))
+            setOnCheckedChangeListener { _, isChecked ->
+                prefs.edit().putBoolean("show_celestial", isChecked).apply()
+            }
+        }
+        weatherCard.addView(switchCelestial)
+
         val savedMode = prefs.getString("weather_mode", "auto") ?: "auto"
 
         val modes = listOf(
-            "auto" to "Automático (clima real)",
+            "auto" to "Automático (clima y hora real)",
             "sun" to "Soleado / Día",
             "night" to "Noche despejada",
             "fog" to "Niebla 3D",
