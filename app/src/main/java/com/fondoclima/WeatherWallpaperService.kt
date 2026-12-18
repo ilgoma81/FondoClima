@@ -55,7 +55,7 @@ class WeatherWallpaperService : WallpaperService() {
         // Humedad progresiva de la silueta (0f = seco, 1f = empapado)
         private var wetness = 0f
 
-        // Shader espacial AGSL suavizado (muestreo en 5 puntos + desplazamiento contenido)
+        // Shader espacial AGSL con paralaje visible (32px) y muestreo suavizado
         private var depthRuntimeShader: Any? = null
         private val depthShaderCode = """
             uniform shader uImage;
@@ -74,13 +74,13 @@ class WeatherWallpaperService : WallpaperService() {
             }
 
             half4 main(float2 fragCoord) {
-                float scale = max(uResolution.x / uImageSize.x, uResolution.y / uImageSize.y) * 1.08;
+                float scale = max(uResolution.x / uImageSize.x, uResolution.y / uImageSize.y) * 1.10;
                 float2 scaledSize = uImageSize * scale;
                 float2 origin = (uResolution - scaledSize) * 0.5;
                 float2 baseCoord = (fragCoord - origin) / scale;
                 float2 maxCoord = uImageSize - float2(1.0);
 
-                float2 maxShift = uOffset * 14.0;
+                float2 maxShift = uOffset * 32.0;
                 float blurRadius = max(uImageSize.x, uImageSize.y) * 0.016;
 
                 float dCenter = sampleSoftDepth(baseCoord, maxCoord, blurRadius);
@@ -501,7 +501,7 @@ class WeatherWallpaperService : WallpaperService() {
                 val bmp = backgroundBitmap
                 val depth = depthBitmap
 
-                // 1. Foto principal con Shader Espacial o respaldo limpio con zoom 1.08f
+                // 1. Foto principal con Shader Espacial o respaldo limpio con zoom 1.10f
                 if (bmp != null) {
                     var usedShader = false
                     if (depth != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -514,7 +514,7 @@ class WeatherWallpaperService : WallpaperService() {
                     }
 
                     if (!usedShader) {
-                        val scale = maxOf(w / bmp.width, h / bmp.height) * 1.08f
+                        val scale = maxOf(w / bmp.width, h / bmp.height) * 1.10f
                         val dx = (w - bmp.width * scale) / 2f + bgOffsetX
                         val dy = (h - bmp.height * scale) / 2f + bgOffsetY
 
@@ -526,6 +526,26 @@ class WeatherWallpaperService : WallpaperService() {
                         }
                         canvas.drawBitmap(bmp, bgMatrix, null)
                         canvas.restore()
+                    }
+
+                    // Sombra de contacto suave detrás de la inclinación (sin redibujar la foto encima)
+                    val mask = subjectMask
+                    if (mask != null) {
+                        val maskScale = maxOf(w / mask.width, h / mask.height) * 1.10f
+                        val shadowDx = (w - mask.width * maskScale) / 2f + bgOffsetX - tiltX * 16f
+                        val shadowDy = (h - mask.height * maskScale) / 2f + bgOffsetY + tiltY * 12f
+                        val shadowMatrix = Matrix().apply {
+                            setScale(maskScale, maskScale)
+                            postTranslate(shadowDx, shadowDy)
+                        }
+                        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            alpha = 32
+                            colorFilter = PorterDuffColorFilter(
+                                Color.rgb(6, 10, 18),
+                                PorterDuff.Mode.SRC_IN
+                            )
+                        }
+                        canvas.drawBitmap(mask, shadowMatrix, shadowPaint)
                     }
 
                     if (wetness > 0.02f) {
@@ -617,7 +637,7 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // --- CAPA DIURNA (Sin doble dibujo SRC_IN del sujeto para evitar siluetas fantasma) ---
+                // --- CAPA DIURNA ---
                 if (sunIntensity > 0.01f && !isFoggy && !isStorm) {
                     val isClearForSun = mode == "sun" || activeCode == 0 || activeCode == 1 || activeCode == 2
                     val skyAlphaScale = if (isRaining || isCloudy) sunIntensity * 0.45f else sunIntensity
@@ -789,7 +809,7 @@ class WeatherWallpaperService : WallpaperService() {
                 // 4. Efecto MOJADO PROGRESIVO sobre la silueta
                 val mask = subjectMask
                 if (bmp != null && mask != null && wetness > 0.01f) {
-                    val maskScale = maxOf(w / mask.width, h / mask.height) * 1.08f
+                    val maskScale = maxOf(w / mask.width, h / mask.height) * 1.10f
                     val mdx = (w - mask.width * maskScale) / 2f + bgOffsetX
                     val mdy = (h - mask.height * maskScale) / 2f + bgOffsetY
                     val subjectMatrix = Matrix().apply {
