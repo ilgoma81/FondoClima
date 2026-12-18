@@ -291,7 +291,7 @@ class WeatherWallpaperService : WallpaperService() {
                     sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
                 }
                 loadPhotoAndDepth()
-                fetchWeatherIfNeeded()
+                fetchWeatherIfNeeded(force = true)
                 handler.post(drawRunnable)
             } else {
                 sensorManager.unregisterListener(this)
@@ -454,7 +454,6 @@ class WeatherWallpaperService : WallpaperService() {
         }
 
         private fun parseIsoTimeToHour(iso: String): Float? {
-            // Formato esperado: "2026-12-18T17:44"
             val idx = iso.indexOf('T')
             if (idx < 0 || iso.length < idx + 6) return null
             val hh = iso.substring(idx + 1, idx + 3).toFloatOrNull() ?: return null
@@ -462,9 +461,10 @@ class WeatherWallpaperService : WallpaperService() {
             return hh + mm / 60f
         }
 
-        private fun fetchWeatherIfNeeded() {
+        private fun fetchWeatherIfNeeded(force: Boolean = false) {
             val now = System.currentTimeMillis()
-            if (now - lastFetch < 30 * 60 * 1000) return
+            if (!force && now - lastFetch < 10 * 60 * 1000) return
+            if (force && now - lastFetch < 5_000L) return
             lastFetch = now
 
             executor.execute {
@@ -529,7 +529,6 @@ class WeatherWallpaperService : WallpaperService() {
             val declRad = Math.toRadians(23.44) * sin((2.0 * PI / 365.0) * (dayOfYear - 81))
             val latRad = Math.toRadians(latDeg)
 
-            // Refracción atmosférica estándar (-0.833°)
             val zenithRad = Math.toRadians(90.833)
             val cosHa = ((cos(zenithRad) / (cos(latRad) * cos(declRad))) - tan(latRad) * tan(declRad))
                 .coerceIn(-1.0, 1.0)
