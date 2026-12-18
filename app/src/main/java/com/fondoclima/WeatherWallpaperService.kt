@@ -872,6 +872,27 @@ class WeatherWallpaperService : WallpaperService() {
                             1 -> 10f
                             else -> 14f
                         }
+                        val innerAlpha = when (layer) {
+                            0 -> 68
+                            1 -> 108
+                            else -> 138
+                        }
+                        val midAlpha = when (layer) {
+                            0 -> 28
+                            1 -> 46
+                            else -> 62
+                        }
+                        val scaleX = when (layer) {
+                            0 -> 2.5f
+                            1 -> 2.1f
+                            else -> 1.8f
+                        }
+                        val scaleY = when (layer) {
+                            0 -> 0.52f
+                            1 -> 0.58f
+                            else -> 0.62f
+                        }
+
                         for (c in cloudBanks) {
                             if (c[4].toInt() != layer) continue
 
@@ -879,12 +900,6 @@ class WeatherWallpaperService : WallpaperService() {
                             val cx = c[0] * w + fgOffsetX * layerParallax
                             val cy = c[1] * h + bobY + fgOffsetY * layerParallax
                             val r = c[2] * maxOf(w, h)
-
-                            val (innerAlpha, midAlpha, scaleX, scaleY) = when (layer) {
-                                0 -> listOf(68, 28, 2.5f, 0.52f)  // Lejos: muy desenfocada
-                                1 -> listOf(108, 46, 2.1f, 0.58f) // Media: enfoque intermedio
-                                else -> listOf(138, 62, 1.8f, 0.62f) // Cerca: más definida
-                            }
 
                             canvas.save()
                             canvas.translate(cx, cy)
