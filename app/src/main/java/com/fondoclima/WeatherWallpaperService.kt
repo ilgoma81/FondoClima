@@ -168,6 +168,7 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
+        // Bancos de niebla en 3 capas
         private val fogBanks = List(18) { i ->
             val layer = i % 3
             val speed = when (layer) {
@@ -183,6 +184,33 @@ class WeatherWallpaperService : WallpaperService() {
             floatArrayOf(
                 Random.nextFloat() * 1.4f - 0.2f,
                 0.10f + Random.nextFloat() * 0.85f,
+                radius,
+                speed,
+                layer.toFloat()
+            )
+        }
+
+        // Bancos de nubes en 3 capas (0=lejos desenfocado, 1=medio, 2=cerca más definido) con deriva suave
+        private val cloudBanks = List(18) { i ->
+            val layer = i % 3
+            val speed = when (layer) {
+                0 -> 0.0006f + Random.nextFloat() * 0.0008f
+                1 -> 0.0015f + Random.nextFloat() * 0.0015f
+                else -> 0.0028f + Random.nextFloat() * 0.0020f
+            }
+            val radius = when (layer) {
+                0 -> 0.38f + Random.nextFloat() * 0.12f
+                1 -> 0.24f + Random.nextFloat() * 0.09f
+                else -> 0.15f + Random.nextFloat() * 0.06f
+            }
+            val yPos = when (layer) {
+                0 -> 0.03f + Random.nextFloat() * 0.18f
+                1 -> 0.07f + Random.nextFloat() * 0.20f
+                else -> 0.11f + Random.nextFloat() * 0.17f
+            }
+            floatArrayOf(
+                Random.nextFloat() * 1.6f - 0.3f,
+                yPos,
                 radius,
                 speed,
                 layer.toFloat()
@@ -528,7 +556,7 @@ class WeatherWallpaperService : WallpaperService() {
                         canvas.restore()
                     }
 
-                    // Sombra de contacto suave detrás de la inclinación (sin redibujar la foto encima)
+                    // Sombra de contacto suave detrás de la inclinación
                     val mask = subjectMask
                     if (mask != null) {
                         val maskScale = maxOf(w / mask.width, h / mask.height) * 1.10f
@@ -614,6 +642,7 @@ class WeatherWallpaperService : WallpaperService() {
                         }
 
                         if (showCelestial) {
+                            val moonScale = if (isCloudy) 0.45f else 1.0f
                             val mp = if (mode == "night") 0.30f else moonProgress
                             val moonX = w * (1.06f - 1.12f * mp) + bgOffsetX * 0.35f
                             val moonArc = sin(mp * PI).toFloat()
@@ -622,7 +651,7 @@ class WeatherWallpaperService : WallpaperService() {
                             val moonHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                 shader = RadialGradient(
                                     moonX, moonY, w * 0.25f,
-                                    Color.argb((95 * moonIntensity).toInt(), 200, 225, 255),
+                                    Color.argb((95 * moonIntensity * moonScale).toInt(), 200, 225, 255),
                                     Color.TRANSPARENT,
                                     Shader.TileMode.CLAMP
                                 )
@@ -630,17 +659,17 @@ class WeatherWallpaperService : WallpaperService() {
                             canvas.drawCircle(moonX, moonY, w * 0.25f, moonHalo)
 
                             val moonCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = Color.argb((245 * moonIntensity).toInt(), 245, 250, 255)
+                                color = Color.argb((245 * moonIntensity * moonScale).toInt(), 245, 250, 255)
                             }
                             canvas.drawCircle(moonX, moonY, w * 0.048f, moonCore)
                         }
                     }
                 }
 
-                // --- CAPA DIURNA ---
-                if (sunIntensity > 0.01f && !isFoggy && !isStorm) {
-                    val isClearForSun = mode == "sun" || activeCode == 0 || activeCode == 1 || activeCode == 2
-                    val skyAlphaScale = if (isRaining || isCloudy) sunIntensity * 0.45f else sunIntensity
+                // --- CAPA DIURNA (Cielo azul solo si NO está nublado) ---
+                if (sunIntensity > 0.01f && !isFoggy && !isStorm && !isCloudy) {
+                    val isClearForSun = mode == "sun" || activeCode == 0 || activeCode == 1
+                    val skyAlphaScale = if (isRaining) sunIntensity * 0.45f else sunIntensity
 
                     val skyPaint = Paint().apply {
                         shader = LinearGradient(
@@ -798,12 +827,92 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 3. Nublado suave
-                if (isCloudy) {
-                    val cloudPaint = Paint().apply {
-                        color = Color.argb(45, 175, 185, 200)
+                // 3. Nublado 2D/3D con nubes enfocadas y desenfocadas en la parte superior
+                if (isCloudy && !isFoggy && !isStorm) {
+                    val cloudWash = Paint().apply {
+                        shader = LinearGradient(
+                            0f, 0f, 0f, h * 0.46f,
+                            intArrayOf(
+                                Color.argb(92, 165, 174, 188),
+                                Color.argb(40, 186, 194, 205),
+                                Color.TRANSPARENT
+                            ),
+                            floatArrayOf(0f, 0.65f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
                     }
-                    canvas.drawRect(0f, 0f, w, h, cloudPaint)
+                    canvas.drawRect(0f, 0f, w, h * 0.46f, cloudWash)
+
+                    // Sol tenue asomándose tras las nubes de día si está activado
+                    if (showCelestial && sunIntensity > 0.05f && !isRaining) {
+                        val sp = sunProgress
+                        val sunX = w * (1.06f - 1.12f * sp) + bgOffsetX * 0.35f
+                        val sunArc = sin(sp * PI).toFloat()
+                        val sunY = h * (0.34f - 0.14f * sunArc) + bgOffsetY * 0.35f
+                        val sunDimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            shader = RadialGradient(
+                                sunX, sunY, w * 0.28f,
+                                Color.argb((110 * sunIntensity).toInt(), 255, 245, 215),
+                                Color.TRANSPARENT,
+                                Shader.TileMode.CLAMP
+                            )
+                        }
+                        canvas.drawCircle(sunX, sunY, w * 0.28f, sunDimPaint)
+                    }
+
+                    val bankPaint = Paint().apply { isAntiAlias = true }
+                    for (layer in 0..2) {
+                        val layerParallax = when (layer) {
+                            0 -> 0.25f
+                            1 -> 0.55f
+                            else -> 0.95f
+                        }
+                        val swayAmp = when (layer) {
+                            0 -> 6f
+                            1 -> 10f
+                            else -> 14f
+                        }
+                        for (c in cloudBanks) {
+                            if (c[4].toInt() != layer) continue
+
+                            val bobY = sin((time * (0.18f + layer * 0.06f) + c[0] * 3f).toDouble()).toFloat() * swayAmp
+                            val cx = c[0] * w + fgOffsetX * layerParallax
+                            val cy = c[1] * h + bobY + fgOffsetY * layerParallax
+                            val r = c[2] * maxOf(w, h)
+
+                            val (innerAlpha, midAlpha, scaleX, scaleY) = when (layer) {
+                                0 -> listOf(68, 28, 2.5f, 0.52f)  // Lejos: muy desenfocada
+                                1 -> listOf(108, 46, 2.1f, 0.58f) // Media: enfoque intermedio
+                                else -> listOf(138, 62, 1.8f, 0.62f) // Cerca: más definida
+                            }
+
+                            canvas.save()
+                            canvas.translate(cx, cy)
+                            canvas.scale(scaleX, scaleY)
+                            bankPaint.shader = RadialGradient(
+                                0f, 0f, r,
+                                intArrayOf(
+                                    Color.argb(innerAlpha, 232, 237, 244),
+                                    Color.argb(midAlpha, 204, 212, 224),
+                                    Color.TRANSPARENT
+                                ),
+                                floatArrayOf(0f, 0.58f, 1f),
+                                Shader.TileMode.CLAMP
+                            )
+                            canvas.drawCircle(0f, 0f, r, bankPaint)
+                            canvas.restore()
+
+                            c[0] += c[3]
+                            if (c[0] > 1.60f) {
+                                c[0] = -0.60f
+                                c[1] = when (layer) {
+                                    0 -> 0.03f + Random.nextFloat() * 0.18f
+                                    1 -> 0.07f + Random.nextFloat() * 0.20f
+                                    else -> 0.11f + Random.nextFloat() * 0.17f
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // 4. Efecto MOJADO PROGRESIVO sobre la silueta
