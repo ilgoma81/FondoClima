@@ -145,13 +145,24 @@ class WeatherWallpaperService : WallpaperService() {
             floatArrayOf(-1f, -1f, 0f, 10f)
         }
 
-        // Copos de nieve
-        private val snowflakes = List(80) {
+        // Copos de nieve en 3 capas: x, y, radio, fase, capa (0=lejos, 1=medio, 2=cerca desenfocado)
+        private val snowflakes = List(95) { i ->
+            val layer = when {
+                i < 45 -> 0 // Fondo (pequeños y nítidos)
+                i < 80 -> 1 // Medio
+                else -> 2   // Primer plano (grandes y desenfocados tipo bokeh)
+            }
+            val radius = when (layer) {
+                0 -> 2.0f + Random.nextFloat() * 2.2f
+                1 -> 4.5f + Random.nextFloat() * 3.5f
+                else -> 12f + Random.nextFloat() * 14f
+            }
             floatArrayOf(
                 Random.nextFloat(),
                 Random.nextFloat(),
-                3.5f + Random.nextFloat() * 5.5f,
-                Random.nextFloat() * 6.28f
+                radius,
+                Random.nextFloat() * 6.28f,
+                layer.toFloat()
             )
         }
 
@@ -973,21 +984,62 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 8. Nieve con balanceo lateral
+                // 8. Nieve realista en 3 capas (enfocada al fondo, desenfocada delante tipo bokeh)
                 if (isSnowing) {
-                    val snowPaint = Paint().apply {
-                        color = Color.argb(225, 255, 255, 255)
-                        isAntiAlias = true
-                    }
+                    val snowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
                     for (s in snowflakes) {
-                        val x = s[0] * w + sin((time + s[3]).toDouble()).toFloat() * 14f + fgOffsetX
-                        val y = s[1] * h + fgOffsetY
+                        val layer = s[4].toInt()
                         val r = s[2]
-                        canvas.drawCircle(x, y, r, snowPaint)
+                        val parallax = when (layer) {
+                            0 -> 0.45f
+                            1 -> 1.0f
+                            else -> 1.55f
+                        }
+                        val swayAmp = when (layer) {
+                            0 -> 8f
+                            1 -> 16f
+                            else -> 26f
+                        }
+                        val x = s[0] * w + sin((time * (0.7f + layer * 0.2f) + s[3]).toDouble()).toFloat() * swayAmp + fgOffsetX * parallax
+                        val y = s[1] * h + fgOffsetY * parallax
 
-                        s[1] += 0.004f + (r / 1800f)
-                        if (s[1] > 1.05f) {
-                            s[1] = -0.05f
+                        when (layer) {
+                            0 -> {
+                                // Fondo: pequeños, nítidos y suaves
+                                snowPaint.shader = null
+                                snowPaint.color = Color.argb(130, 235, 245, 255)
+                                canvas.drawCircle(x, y, r, snowPaint)
+                            }
+                            1 -> {
+                                // Medio: borde ligeramente suave
+                                snowPaint.shader = RadialGradient(
+                                    x, y, r * 1.4f,
+                                    Color.argb(215, 255, 255, 255),
+                                    Color.argb(0, 255, 255, 255),
+                                    Shader.TileMode.CLAMP
+                                )
+                                canvas.drawCircle(x, y, r * 1.4f, snowPaint)
+                            }
+                            else -> {
+                                // Primer plano: copos grandes muy desenfocados (efecto bokeh)
+                                snowPaint.shader = RadialGradient(
+                                    x, y, r * 1.8f,
+                                    Color.argb(145, 245, 250, 255),
+                                    Color.argb(0, 245, 250, 255),
+                                    Shader.TileMode.CLAMP
+                                )
+                                canvas.drawCircle(x, y, r * 1.8f, snowPaint)
+                            }
+                        }
+
+                        val speed = when (layer) {
+                            0 -> 0.0028f + (r / 3000f)
+                            1 -> 0.0052f + (r / 2000f)
+                            else -> 0.0095f + (r / 1800f)
+                        }
+                        s[1] += speed
+                        if (s[1] > 1.08f) {
+                            s[1] = -0.08f
                             s[0] = Random.nextFloat()
                         }
                     }
