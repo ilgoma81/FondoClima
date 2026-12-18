@@ -41,6 +41,7 @@ class WeatherWallpaperService : WallpaperService() {
 
         private var backgroundBitmap: Bitmap? = null
         private var depthBitmap: Bitmap? = null
+        private var cachedScaledDepth: Bitmap? = null
         private var subjectMask: Bitmap? = null
         private var lastPhotoModified = 0L
         private var lastDepthModified = 0L
@@ -54,7 +55,7 @@ class WeatherWallpaperService : WallpaperService() {
         // Humedad progresiva de la silueta (0f = seco, 1f = empapado)
         private var wetness = 0f
 
-        // Shader espacial AGSL mejorado (6 pasadas de Parallax Occlusion ligero)
+        // Shader espacial AGSL suavizado (muestreo en 5 puntos + amortiguación en bordes)
         private var depthRuntimeShader: Any? = null
         private val depthShaderCode = """
             uniform shader uImage;
@@ -63,23 +64,39 @@ class WeatherWallpaperService : WallpaperService() {
             uniform float2 uResolution;
             uniform float2 uImageSize;
 
+            // Muestra suavizada del mapa de profundidad (5 puntos) para eliminar el reborde duro
+            float sampleSoftDepth(float2 coord, float2 maxCoord, float radius) {
+                float d0 = uDepth.eval(clamp(coord, float2(0.0), maxCoord)).r;
+                float d1 = uDepth.eval(clamp(coord + float2(radius, 0.0), float2(0.0), maxCoord)).r;
+                float d2 = uDepth.eval(clamp(coord - float2(radius, 0.0), float2(0.0), maxCoord)).r;
+                float d3 = uDepth.eval(clamp(coord + float2(0.0, radius), float2(0.0), maxCoord)).r;
+                float d4 = uDepth.eval(clamp(coord - float2(0.0, radius), float2(0.0), maxCoord)).r;
+                return (d0 * 0.36 + (d1 + d2 + d3 + d4) * 0.16);
+            }
+
             half4 main(float2 fragCoord) {
-                float scale = max(uResolution.x / uImageSize.x, uResolution.y / uImageSize.y) * 1.04;
+                float scale = max(uResolution.x / uImageSize.x, uResolution.y / uImageSize.y) * 1.08;
                 float2 scaledSize = uImageSize * scale;
                 float2 origin = (uResolution - scaledSize) * 0.5;
                 float2 baseCoord = (fragCoord - origin) / scale;
                 float2 maxCoord = uImageSize - float2(1.0);
 
-                float2 maxShift = uOffset * 68.0;
-                float2 currentCoord = baseCoord;
-                float prevDepth = uDepth.eval(clamp(currentCoord, float2(0.0), maxCoord)).r;
+                // Desplazamiento más fino y natural para evitar huecos y estelas en retratos/figuras
+                float2 maxShift = uOffset * 26.0;
+                float blurRadius = max(uImageSize.x, uImageSize.y) * 0.008;
 
-                for (int i = 0; i < 6; i++) {
-                    float d = uDepth.eval(clamp(currentCoord, float2(0.0), maxCoord)).r;
-                    float smoothD = mix(prevDepth, d, 0.65);
-                    currentCoord = baseCoord + maxShift * (smoothD - 0.5);
-                    prevDepth = smoothD;
-                }
+                float dCenter = sampleSoftDepth(baseCoord, maxCoord, blurRadius);
+                float2 currentCoord = baseCoord + maxShift * (dCenter - 0.5);
+
+                // 2 pasadas suaves para asentar el paralaje sin crear "fantasmas"
+                float dRefined = sampleSoftDepth(currentCoord, maxCoord, blurRadius);
+                float smoothD = mix(dCenter, dRefined, 0.5);
+                currentCoord = baseCoord + maxShift * (smoothD - 0.5);
+
+                // Reducir el desplazamiento justo en transiciones bruscas de profundidad
+                float edgeDiff = abs(dRefined - dCenter);
+                float edgeDamp = clamp(1.0 - edgeDiff * 2.5, 0.25, 1.0);
+                currentCoord = baseCoord + (currentCoord - baseCoord) * edgeDamp;
 
                 currentCoord = clamp(currentCoord, float2(0.0), maxCoord);
                 return uImage.eval(currentCoord);
@@ -280,6 +297,7 @@ class WeatherWallpaperService : WallpaperService() {
                     val bmp = BitmapFactory.decodeFile(file.absolutePath)
                     backgroundBitmap = bmp
                     subjectMask = null
+                    cachedScaledDepth = null
                     depthRuntimeShader = null
                     wetness = 0f
                     if (bmp != null) {
@@ -294,10 +312,12 @@ class WeatherWallpaperService : WallpaperService() {
                 if (depthBitmap == null || dMod != lastDepthModified) {
                     lastDepthModified = dMod
                     depthBitmap = BitmapFactory.decodeFile(depthFile.absolutePath)
+                    cachedScaledDepth = null
                     depthRuntimeShader = null
                 }
             } else {
                 depthBitmap = null
+                cachedScaledDepth = null
                 lastDepthModified = 0L
                 depthRuntimeShader = null
             }
@@ -349,11 +369,13 @@ class WeatherWallpaperService : WallpaperService() {
             w: Float,
             h: Float
         ) {
-            val scaledDepth = if (depth.width != img.width || depth.height != img.height) {
-                Bitmap.createScaledBitmap(depth, img.width, img.height, true)
-            } else {
-                depth
-            }
+            val scaledDepth = cachedScaledDepth ?: (
+                if (depth.width != img.width || depth.height != img.height) {
+                    Bitmap.createScaledBitmap(depth, img.width, img.height, true)
+                } else {
+                    depth
+                }
+            ).also { cachedScaledDepth = it }
 
             val shader = (depthRuntimeShader as? RuntimeShader) ?: RuntimeShader(depthShaderCode).also {
                 it.setInputShader(
@@ -499,7 +521,7 @@ class WeatherWallpaperService : WallpaperService() {
                 val bmp = backgroundBitmap
                 val depth = depthBitmap
 
-                // 1. Foto principal con Shader Espacial o respaldo limpio con zoom 1.04f
+                // 1. Foto principal con Shader Espacial o respaldo limpio con zoom 1.08f
                 if (bmp != null) {
                     var usedShader = false
                     if (depth != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -512,7 +534,7 @@ class WeatherWallpaperService : WallpaperService() {
                     }
 
                     if (!usedShader) {
-                        val scale = maxOf(w / bmp.width, h / bmp.height) * 1.04f
+                        val scale = maxOf(w / bmp.width, h / bmp.height) * 1.08f
                         val dx = (w - bmp.width * scale) / 2f + bgOffsetX
                         val dy = (h - bmp.height * scale) / 2f + bgOffsetY
 
@@ -640,11 +662,11 @@ class WeatherWallpaperService : WallpaperService() {
                     // Redibujar el sujeto (ej. la TMAX) con su color real encima del cielo azul
                     val mask = subjectMask
                     if (bmp != null && mask != null) {
-                        val scale = maxOf(w / bmp.width, h / bmp.height) * 1.04f
+                        val scale = maxOf(w / bmp.width, h / bmp.height) * 1.08f
                         val dx = (w - bmp.width * scale) / 2f + bgOffsetX
                         val dy = (h - bmp.height * scale) / 2f + bgOffsetY
                         val saveLayer = canvas.saveLayer(0f, 0f, w, h, null)
-                        val maskScale = maxOf(w / mask.width, h / mask.height) * 1.04f
+                        val maskScale = maxOf(w / mask.width, h / mask.height) * 1.08f
                         val mdx = (w - mask.width * maskScale) / 2f + bgOffsetX
                         val mdy = (h - mask.height * maskScale) / 2f + bgOffsetY
                         val mMat = Matrix().apply {
@@ -684,11 +706,10 @@ class WeatherWallpaperService : WallpaperService() {
                         )
                         canvas.drawRect(0f, 0f, w, h, tintPaint)
 
-                        // 3. Sol realista con Lens Flare óptico real (igual a la foto elegida)
+                        // 3. Sol realista con Lens Flare óptico real
                         if (showCelestial) {
                             val pulse = 1.0f + sin(time * 0.6f) * 0.03f
 
-                            // 3a. Halo atmosférico muy amplio y suave (sin bordes duros)
                             val coronaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                 shader = RadialGradient(
                                     sunX, sunY, w * 0.48f * pulse,
@@ -704,7 +725,6 @@ class WeatherWallpaperService : WallpaperService() {
                             }
                             canvas.drawCircle(sunX, sunY, w * 0.48f * pulse, coronaPaint)
 
-                            // 3b. Haz diagonal ultrafino de lente (anamórfico)
                             val flareStreakPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                 strokeCap = Paint.Cap.ROUND
                                 strokeWidth = 5.5f * sunIntensity
@@ -727,7 +747,6 @@ class WeatherWallpaperService : WallpaperService() {
                             canvas.drawLine(-w * 0.55f, 0f, w * 0.55f, 0f, flareStreakPaint)
                             canvas.restore()
 
-                            // 3c. Núcleo del sol DIFUMINADO (adiós al círculo blanco plano)
                             val sunCoreSoft = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                 shader = RadialGradient(
                                     sunX, sunY, w * 0.088f * pulse,
@@ -743,7 +762,6 @@ class WeatherWallpaperService : WallpaperService() {
                             }
                             canvas.drawCircle(sunX, sunY, w * 0.088f * pulse, sunCoreSoft)
 
-                            // 3d. LENS FLARE ÓPTICO REAL EN DIAGONAL (se mueve opuesto al sol y al giroscopio)
                             val centerX = w * 0.5f
                             val centerY = h * 0.5f
                             val vx = centerX - sunX
@@ -751,7 +769,6 @@ class WeatherWallpaperService : WallpaperService() {
 
                             val flarePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-                            // Anillo suave cerca del sol
                             val f1x = sunX + vx * 0.32f
                             val f1y = sunY + vy * 0.32f
                             val r1 = w * 0.12f
@@ -769,7 +786,6 @@ class WeatherWallpaperService : WallpaperService() {
                             )
                             canvas.drawCircle(f1x, f1y, r1, flarePaint)
 
-                            // Reflejo fantasma azulado en el lado opuesto de la pantalla
                             val f2x = centerX + vx * 0.55f
                             val f2y = centerY + vy * 0.55f
                             val r2 = w * 0.19f
@@ -785,7 +801,6 @@ class WeatherWallpaperService : WallpaperService() {
                             )
                             canvas.drawCircle(f2x, f2y, r2, flarePaint)
 
-                            // Pequeño anillo nítido con el característico punto verde/cian en el centro
                             val f3x = centerX + vx * 0.62f
                             val f3y = centerY + vy * 0.62f
                             val r3 = w * 0.048f
@@ -801,7 +816,6 @@ class WeatherWallpaperService : WallpaperService() {
                             )
                             canvas.drawCircle(f3x, f3y, r3, flarePaint)
 
-                            // Punto cian/verde del reflejo de lente
                             val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                 shader = RadialGradient(
                                     f3x - w * 0.01f, f3y + w * 0.008f, w * 0.016f,
@@ -826,7 +840,7 @@ class WeatherWallpaperService : WallpaperService() {
                 // 4. Efecto MOJADO PROGRESIVO sobre la silueta (sin poner el fondo en negro)
                 val mask = subjectMask
                 if (bmp != null && mask != null && wetness > 0.01f) {
-                    val maskScale = maxOf(w / mask.width, h / mask.height) * 1.04f
+                    val maskScale = maxOf(w / mask.width, h / mask.height) * 1.08f
                     val mdx = (w - mask.width * maskScale) / 2f + bgOffsetX
                     val mdy = (h - mask.height * maskScale) / 2f + bgOffsetY
                     val subjectMatrix = Matrix().apply {
