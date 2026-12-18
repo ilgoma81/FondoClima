@@ -537,8 +537,10 @@ class WeatherWallpaperService : WallpaperService() {
 
                 // 2. Atmósfera dinámica (amanecer, día con cielo azul + sol real, atardecer, noche cerrada con luna baja)
                 val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-                val isSunrise = activeIsDay == 1 && hour in 6..8
-                val isSunset = activeIsDay == 1 && hour in 18..20
+                // Si el usuario fuerza "sun", ignoramos la hora del reloj para mostrar siempre sol y cielo azul
+                val isForcedSun = mode == "sun"
+                val isSunrise = !isForcedSun && activeIsDay == 1 && hour in 6..8
+                val isSunset = !isForcedSun && activeIsDay == 1 && hour in 18..20
 
                 val tintPaint = Paint()
                 when {
@@ -619,21 +621,23 @@ class WeatherWallpaperService : WallpaperService() {
                         canvas.drawRect(0f, 0f, w, h, tintPaint)
                     }
 
-                    activeCode == 0 || activeCode == 1 -> {
+                    isForcedSun || activeCode == 0 || activeCode == 1 -> {
+                        // 1. Cielo diurno azul luminoso (tapa el cielo oscuro de la foto)
                         val skyPaint = Paint().apply {
                             shader = LinearGradient(
-                                0f, 0f, 0f, h * 0.65f,
+                                0f, 0f, 0f, h * 0.68f,
                                 intArrayOf(
-                                    Color.argb(190, 65, 145, 225),
-                                    Color.argb(135, 135, 195, 245),
-                                    Color.TRANSPARENT
+                                    Color.argb(220, 56, 152, 236),
+                                    Color.argb(165, 125, 198, 250),
+                                    Color.argb(0, 200, 230, 255)
                                 ),
-                                floatArrayOf(0f, 0.55f, 1f),
+                                floatArrayOf(0f, 0.52f, 1f),
                                 Shader.TileMode.CLAMP
                             )
                         }
                         canvas.drawRect(0f, 0f, w, h, skyPaint)
 
+                        // Redibujar el sujeto (ej. la TMAX) con su color real encima del cielo azul
                         val mask = subjectMask
                         if (bmp != null && mask != null) {
                             val scale = maxOf(w / bmp.width, h / bmp.height) * 1.04f
@@ -659,13 +663,14 @@ class WeatherWallpaperService : WallpaperService() {
                             canvas.restoreToCount(saveLayer)
                         }
 
+                        // 2. Baño de luz solar cálida
                         val sunX = w * 0.78f + bgOffsetX * 0.4f
-                        val sunY = h * 0.30f + bgOffsetY * 0.4f
+                        val sunY = h * 0.28f + bgOffsetY * 0.4f
                         tintPaint.shader = RadialGradient(
-                            sunX, sunY, w * 1.15f,
+                            sunX, sunY, w * 1.25f,
                             intArrayOf(
-                                Color.argb(115, 255, 238, 175),
-                                Color.argb(45, 255, 200, 110),
+                                Color.argb(150, 255, 245, 195),
+                                Color.argb(65, 255, 210, 125),
                                 Color.TRANSPARENT
                             ),
                             floatArrayOf(0f, 0.45f, 1f),
@@ -673,6 +678,7 @@ class WeatherWallpaperService : WallpaperService() {
                         )
                         canvas.drawRect(0f, 0f, w, h, tintPaint)
 
+                        // 3. Rayos solares suaves girando lentamente
                         val rayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             strokeCap = Paint.Cap.ROUND
                         }
@@ -683,31 +689,32 @@ class WeatherWallpaperService : WallpaperService() {
                             canvas.save()
                             canvas.rotate(i * 45f)
                             rayPaint.shader = LinearGradient(
-                                0f, 0f, w * 0.48f, 0f,
-                                Color.argb(38, 255, 245, 200),
+                                0f, 0f, w * 0.52f, 0f,
+                                Color.argb(55, 255, 248, 210),
                                 Color.TRANSPARENT,
                                 Shader.TileMode.CLAMP
                             )
-                            rayPaint.strokeWidth = 24f
-                            canvas.drawLine(w * 0.05f, 0f, w * 0.48f, 0f, rayPaint)
+                            rayPaint.strokeWidth = 28f
+                            canvas.drawLine(w * 0.05f, 0f, w * 0.52f, 0f, rayPaint)
                             canvas.restore()
                         }
                         canvas.restore()
 
+                        // 4. Halo solar y disco brillante
                         val innerHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             shader = RadialGradient(
-                                sunX, sunY, w * 0.24f,
-                                Color.argb(185, 255, 248, 210),
+                                sunX, sunY, w * 0.26f,
+                                Color.argb(215, 255, 250, 215),
                                 Color.TRANSPARENT,
                                 Shader.TileMode.CLAMP
                             )
                         }
-                        canvas.drawCircle(sunX, sunY, w * 0.24f, innerHalo)
+                        canvas.drawCircle(sunX, sunY, w * 0.26f, innerHalo)
 
                         val sunCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.argb(245, 255, 252, 235)
+                            color = Color.argb(255, 255, 253, 240)
                         }
-                        canvas.drawCircle(sunX, sunY, w * 0.055f, sunCore)
+                        canvas.drawCircle(sunX, sunY, w * 0.06f, sunCore)
                     }
                 }
 
