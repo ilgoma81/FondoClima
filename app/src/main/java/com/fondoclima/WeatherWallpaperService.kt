@@ -708,7 +708,7 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawRect(0f, 0f, w, h, cloudPaint)
                 }
 
-                // 4. Efecto MOJADO PROGRESIVO sobre la silueta (persona o moto)
+                // 4. Efecto MOJADO PROGRESIVO sobre la silueta (sin poner el fondo en negro)
                 val mask = subjectMask
                 if (bmp != null && mask != null && wetness > 0.01f) {
                     val maskScale = maxOf(w / mask.width, h / mask.height) * 1.04f
@@ -724,20 +724,19 @@ class WeatherWallpaperService : WallpaperService() {
                         canvas.concat(camMatrix)
                     }
 
-                    // 4a. Oscurecimiento progresivo realista (como tela o pelo absorbiendo agua)
+                    // 4a. Oscurecimiento progresivo seguro (respeta la transparencia del fondo)
                     val darkenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        alpha = (wetness * 78f).toInt().coerceIn(0, 95)
+                        alpha = (wetness * 65f).toInt().coerceIn(0, 75)
                         colorFilter = PorterDuffColorFilter(
-                            Color.rgb(20, 32, 48),
+                            Color.rgb(15, 25, 38),
                             PorterDuff.Mode.SRC_IN
                         )
-                        xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
                     }
                     canvas.drawBitmap(mask, subjectMatrix, darkenPaint)
 
-                    // 4b. Brillo especular húmedo reflejando la luz del cielo
+                    // 4b. Brillo húmedo sutil reflejando la luz del cielo
                     val wetSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        alpha = (wetness * 48f).toInt().coerceIn(0, 58)
+                        alpha = (wetness * 36f).toInt().coerceIn(0, 44)
                         colorFilter = PorterDuffColorFilter(
                             Color.rgb(210, 232, 255),
                             PorterDuff.Mode.SRC_IN
