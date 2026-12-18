@@ -26,22 +26,25 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import java.io.File
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var imgPreview: ImageView
     private lateinit var tvDepthStatus: TextView
+    private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private val pickImage = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
+            val outFile = File(filesDir, "wallpaper_photo.jpg")
             contentResolver.openInputStream(uri)?.use { input ->
-                val outFile = File(filesDir, "wallpaper_photo.jpg")
                 outFile.outputStream().use { output ->
                     input.copyTo(output)
                 }
             }
             updatePreviews()
-            Toast.makeText(this, "Foto principal guardada", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Foto guardada. Generando mapa 3D...", Toast.LENGTH_SHORT).show()
+            generateDepthFromSavedPhoto()
         }
     }
 
@@ -54,7 +57,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             updatePreviews()
-            Toast.makeText(this, "Mapa 3D (Depth Map) guardado", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Mapa 3D (Depth Map) externo guardado", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -174,8 +177,16 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { pickImage.launch("image/*") }
         }
 
+        val btnAutoDepth = styledButton(
+            text = "Generar mapa 3D automáticamente",
+            bgColor = "#0F766E",
+            textColor = "#FFFFFF"
+        ).apply {
+            setOnClickListener { generateDepthFromSavedPhoto() }
+        }
+
         val btnPickDepth = styledButton(
-            text = "Cargar mapa 3D (Depth Map)",
+            text = "Cargar mapa 3D externo (Manual)",
             bgColor = "#1E293B",
             textColor = "#E2E8F0",
             strokeColor = "#334155"
@@ -210,6 +221,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         mediaCard.addView(btnPickPhoto, marginParams(top = 10, bottom = 10))
+        mediaCard.addView(btnAutoDepth, marginParams(bottom = 10))
         mediaCard.addView(btnPickDepth, marginParams(bottom = 10))
         mediaCard.addView(btnDeleteDepth)
         container.addView(mediaCard, marginParams(bottom = 18))
@@ -306,6 +318,41 @@ class MainActivity : AppCompatActivity() {
         updatePreviews()
     }
 
+    private fun generateDepthFromSavedPhoto() {
+        val photoFile = File(filesDir, "wallpaper_photo.jpg")
+        if (!photoFile.exists()) {
+            Toast.makeText(this, "Primero elige una foto principal", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        tvDepthStatus.text = "GENERANDO..."
+        tvDepthStatus.setTextColor(Color.parseColor("#FACC15"))
+        tvDepthStatus.background = roundedRect("#422006", 20f)
+
+        ioExecutor.execute {
+            val bmp = BitmapFactory.decodeFile(photoFile.absolutePath)
+            if (bmp == null) {
+                runOnUiThread {
+                    updatePreviews()
+                    Toast.makeText(this, "No se pudo leer la foto", Toast.LENGTH_SHORT).show()
+                }
+                return@execute
+            }
+
+            DepthMapGenerator.generateAndSave(applicationContext, bmp) { ok ->
+                runOnUiThread {
+                    updatePreviews()
+                    val msg = if (ok) {
+                        "Mapa 3D generado automáticamente"
+                    } else {
+                        "Mapa 3D generado en modo respaldo"
+                    }
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     private fun updatePreviews() {
         val photoFile = File(filesDir, "wallpaper_photo.jpg")
         if (photoFile.exists()) {
@@ -381,4 +428,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    override fun onDestroy() {
+        super.onDestroy()
+        ioExecutor.shutdown()
+    }
 }
