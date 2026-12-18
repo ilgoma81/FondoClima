@@ -536,7 +536,7 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawColor(Color.parseColor("#1a1f2c"))
                 }
 
-                // 2. CICLO SOLAR Y LUNAR PROGRESIVO (derecha -> arco arriba -> izquierda)
+                // 2. CICLO SOLAR Y LUNAR PROGRESIVO CON LENS FLARE REALISTA
                 val cal = Calendar.getInstance()
                 val hourFloat = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60f
 
@@ -617,12 +617,12 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // --- CAPA DIURNA (Cielo azul iluminando pantalla + Sol cruzando de derecha a izquierda) ---
+                // --- CAPA DIURNA (Cielo azul iluminando pantalla + Sol con Lens Flare tipo cámara) ---
                 if (sunIntensity > 0.01f && !isFoggy && !isStorm) {
                     val isClearForSun = mode == "sun" || activeCode == 0 || activeCode == 1 || activeCode == 2
                     val skyAlphaScale = if (isRaining || isCloudy) sunIntensity * 0.45f else sunIntensity
 
-                    // 1. Cielo azul progresivo (siempre activo aunque ocultes el disco del sol)
+                    // 1. Cielo azul progresivo
                     val skyPaint = Paint().apply {
                         shader = LinearGradient(
                             0f, 0f, 0f, h * 0.68f,
@@ -669,13 +669,13 @@ class WeatherWallpaperService : WallpaperService() {
                         val sunArc = sin(sp * PI).toFloat()
                         val sunY = h * (0.42f - 0.18f * sunArc) + bgOffsetY * 0.4f
 
-                        // 2. Baño de luz solar cálida progresiva (ilumina el cielo aunque ocultes el disco)
+                        // 2. Baño de luz solar cálida progresiva (iluminación ambiental de día)
                         tintPaint.shader = RadialGradient(
                             if (showCelestial) sunX else w * 0.5f,
                             if (showCelestial) sunY else h * 0.25f,
                             w * 1.25f,
                             intArrayOf(
-                                Color.argb((140 * sunIntensity).toInt(), 255, 245, 195),
+                                Color.argb((145 * sunIntensity).toInt(), 255, 245, 195),
                                 Color.argb((60 * sunIntensity).toInt(), 255, 210, 125),
                                 Color.TRANSPARENT
                             ),
@@ -684,43 +684,97 @@ class WeatherWallpaperService : WallpaperService() {
                         )
                         canvas.drawRect(0f, 0f, w, h, tintPaint)
 
-                        // 3. Rayos, halo y disco solar (solo si el interruptor está activado)
+                        // 3. Sol con Lens Flare óptico (solo si el interruptor está activado)
                         if (showCelestial) {
-                            val rayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            // 3a. Resplandor atmosférico enorme y suave (corona solar)
+                            val coronaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                shader = RadialGradient(
+                                    sunX, sunY, w * 0.42f,
+                                    intArrayOf(
+                                        Color.argb((155 * sunIntensity).toInt(), 255, 248, 220),
+                                        Color.argb((50 * sunIntensity).toInt(), 255, 225, 160),
+                                        Color.argb((12 * sunIntensity).toInt(), 255, 200, 140),
+                                        Color.TRANSPARENT
+                                    ),
+                                    floatArrayOf(0f, 0.25f, 0.60f, 1f),
+                                    Shader.TileMode.CLAMP
+                                )
+                            }
+                            canvas.drawCircle(sunX, sunY, w * 0.42f, coronaPaint)
+
+                            // 3b. Destello transversal óptico sutil (haz de luz diagonal de la lente)
+                            val flareStreakPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                 strokeCap = Paint.Cap.ROUND
                             }
                             canvas.save()
                             canvas.translate(sunX, sunY)
-                            canvas.rotate(time * 0.8f)
-                            for (i in 0 until 8) {
-                                canvas.save()
-                                canvas.rotate(i * 45f)
-                                rayPaint.shader = LinearGradient(
-                                    0f, 0f, w * 0.52f, 0f,
-                                    Color.argb((55 * sunIntensity).toInt(), 255, 248, 210),
+                            canvas.rotate(-32f + tiltX * 1.2f)
+                            flareStreakPaint.shader = LinearGradient(
+                                -w * 0.45f, 0f, w * 0.45f, 0f,
+                                intArrayOf(
                                     Color.TRANSPARENT,
-                                    Shader.TileMode.CLAMP
-                                )
-                                rayPaint.strokeWidth = 28f
-                                canvas.drawLine(w * 0.05f, 0f, w * 0.52f, 0f, rayPaint)
-                                canvas.restore()
-                            }
+                                    Color.argb((32 * sunIntensity).toInt(), 255, 240, 190),
+                                    Color.argb((110 * sunIntensity).toInt(), 255, 252, 230),
+                                    Color.argb((32 * sunIntensity).toInt(), 255, 240, 190),
+                                    Color.TRANSPARENT
+                                ),
+                                floatArrayOf(0f, 0.35f, 0.5f, 0.65f, 1f),
+                                Shader.TileMode.CLAMP
+                            )
+                            flareStreakPaint.strokeWidth = 24f * sunIntensity
+                            canvas.drawLine(-w * 0.45f, 0f, w * 0.45f, 0f, flareStreakPaint)
                             canvas.restore()
 
+                            // 3c. Anillo óptico primario (Lens Flare Ring)
+                            val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                style = Paint.Style.STROKE
+                                strokeWidth = 5.5f * sunIntensity
+                                shader = RadialGradient(
+                                    sunX, sunY, w * 0.16f,
+                                    intArrayOf(
+                                        Color.TRANSPARENT,
+                                        Color.argb((38 * sunIntensity).toInt(), 255, 220, 160),
+                                        Color.argb((15 * sunIntensity).toInt(), 255, 235, 190),
+                                        Color.TRANSPARENT
+                                    ),
+                                    floatArrayOf(0.85f, 0.94f, 0.98f, 1f),
+                                    Shader.TileMode.CLAMP
+                                )
+                            }
+                            canvas.drawCircle(sunX, sunY, w * 0.16f, ringPaint)
+
+                            // 3d. Anillo secundario lejano translúcido
+                            val ringPaint2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                style = Paint.Style.STROKE
+                                strokeWidth = 3.5f * sunIntensity
+                                shader = RadialGradient(
+                                    sunX, sunY, w * 0.28f,
+                                    intArrayOf(
+                                        Color.TRANSPARENT,
+                                        Color.argb((18 * sunIntensity).toInt(), 210, 230, 255),
+                                        Color.TRANSPARENT
+                                    ),
+                                    floatArrayOf(0.92f, 0.97f, 1f),
+                                    Shader.TileMode.CLAMP
+                                )
+                            }
+                            canvas.drawCircle(sunX, sunY, w * 0.28f, ringPaint2)
+
+                            // 3e. Núcleo luminoso intenso (disco solar brillante)
                             val innerHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                 shader = RadialGradient(
-                                    sunX, sunY, w * 0.26f,
-                                    Color.argb((215 * sunIntensity).toInt(), 255, 250, 215),
+                                    sunX, sunY, w * 0.11f,
+                                    Color.argb((235 * sunIntensity).toInt(), 255, 252, 230),
                                     Color.TRANSPARENT,
                                     Shader.TileMode.CLAMP
                                 )
                             }
-                            canvas.drawCircle(sunX, sunY, w * 0.26f, innerHalo)
+                            canvas.drawCircle(sunX, sunY, w * 0.11f, innerHalo)
 
                             val sunCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = Color.argb((255 * sunIntensity).toInt().coerceIn(0, 255), 255, 253, 240)
+                                color = Color.argb((255 * sunIntensity).toInt().coerceIn(0, 255), 255, 255, 245)
                             }
-                            canvas.drawCircle(sunX, sunY, w * (0.045f + 0.015f * sunIntensity), sunCore)
+                            canvas.drawCircle(sunX, sunY, w * 0.052f, sunCore)
                         }
                     }
                 }
