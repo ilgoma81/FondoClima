@@ -562,21 +562,21 @@ class WeatherWallpaperService : WallpaperService() {
             darkBacking: Boolean
         ) {
             val strokeColor = if (darkBacking) {
-                Color.argb(alpha, 255, 255, 255)
+                Color.argb(alpha, 72, 85, 104)
             } else {
-                Color.argb(alpha, 232, 240, 250)
+                Color.argb(alpha, 104, 118, 138)
             }
             val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = strokeColor
                 style = Paint.Style.STROKE
-                strokeWidth = size * 0.105f
+                strokeWidth = size * 0.11f
                 strokeCap = Paint.Cap.ROUND
-                setShadowLayer(size * 0.18f, 0f, size * 0.06f, Color.argb(185, 0, 0, 0))
+                setShadowLayer(size * 0.16f, 0f, size * 0.04f, Color.argb(95, 255, 255, 255))
             }
             val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = strokeColor
                 style = Paint.Style.FILL
-                setShadowLayer(size * 0.18f, 0f, size * 0.06f, Color.argb(185, 0, 0, 0))
+                setShadowLayer(size * 0.16f, 0f, size * 0.04f, Color.argb(95, 255, 255, 255))
             }
 
             val r = size * 0.44f
@@ -644,21 +644,39 @@ class WeatherWallpaperService : WallpaperService() {
             moonIntensity: Float
         ) {
             val isBrightDay = isDayNow && moonIntensity < 0.35f
-            val baseAlpha = if (isBrightDay) 232 else 208
-            val secondaryAlpha = if (isBrightDay) 220 else 194
+            val baseAlpha = if (isBrightDay) 242 else 225
+            val secondaryAlpha = if (isBrightDay) 232 else 212
 
             val dateText = dateFormatter.format(nowDate).lowercase(dateLocale)
             val tempText = temperatureC?.let { "${it.roundToInt()}°" } ?: "--°"
             val timeText = timeFormatter.format(nowDate)
 
             val centerX = w * 0.5f
-            val topY = h * 0.24f
+            val topY = h * 0.15f
+
+            val metaColor = if (isBrightDay) {
+                Color.argb(secondaryAlpha, 72, 85, 104)
+            } else {
+                Color.argb(secondaryAlpha, 128, 142, 162)
+            }
+
+            val clockColor = if (isBrightDay) {
+                Color.argb(baseAlpha, 62, 74, 92)
+            } else {
+                Color.argb(baseAlpha, 116, 130, 150)
+            }
+
+            val haloColor = if (isBrightDay) {
+                Color.argb(125, 255, 255, 255)
+            } else {
+                Color.argb(140, 10, 16, 26)
+            }
 
             val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(secondaryAlpha, 255, 255, 255)
+                color = metaColor
                 textSize = w * 0.058f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setShadowLayer(w * 0.03f, 0f, w * 0.009f, Color.argb(205, 0, 0, 0))
+                setShadowLayer(w * 0.022f, 0f, w * 0.004f, haloColor)
             }
 
             val iconSize = w * 0.074f
@@ -668,25 +686,15 @@ class WeatherWallpaperService : WallpaperService() {
             val metaTotalWidth = dateWidth + gap + iconSize + gap + tempWidth
 
             val clockPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(baseAlpha, 255, 255, 255)
+                color = clockColor
                 textSize = w * 0.205f
                 textAlign = Paint.Align.CENTER
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 letterSpacing = 0.02f
-                setShadowLayer(w * 0.045f, 0f, w * 0.014f, Color.argb(220, 0, 0, 0))
+                setShadowLayer(w * 0.032f, 0f, w * 0.006f, haloColor)
             }
 
             val clockY = topY + w * 0.225f
-            val pillLeft = centerX - w * 0.43f
-            val pillRight = centerX + w * 0.43f
-            val pillTop = topY - metaPaint.textSize * 1.18f
-            val pillBottom = clockY + w * 0.038f
-
-            val backingAlpha = if (isBrightDay) 94 else 72
-            val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(backingAlpha, 8, 14, 24)
-            }
-            canvas.drawRoundRect(pillLeft, pillTop, pillRight, pillBottom, w * 0.065f, w * 0.065f, pillPaint)
 
             val metaStartX = centerX - metaTotalWidth * 0.5f
             canvas.drawText(dateText, metaStartX, topY, metaPaint)
