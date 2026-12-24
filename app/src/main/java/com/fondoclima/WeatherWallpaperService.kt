@@ -24,12 +24,16 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.acos
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.tan
 import kotlin.random.Random
@@ -55,6 +59,7 @@ class WeatherWallpaperService : WallpaperService() {
         private var isDay = 1
         private var precipitation = 0.0
         private var cloudCover = 0.0
+        private var temperatureC: Double? = null
         private var meteoSunriseHour: Float? = null
         private var meteoSunsetHour: Float? = null
         private var lastLat = 38.2622
@@ -238,6 +243,10 @@ class WeatherWallpaperService : WallpaperService() {
 
         private var lightningAlpha = 0f
         private var time = 0f
+
+        private val dateLocale = Locale("es", "ES")
+        private val dateFormatter = SimpleDateFormat("EEE, d MMM", dateLocale)
+        private val timeFormatter = SimpleDateFormat("HH:mm", dateLocale)
 
         private val drawRunnable = object : Runnable {
             override fun run() {
@@ -474,7 +483,7 @@ class WeatherWallpaperService : WallpaperService() {
                     lastLon = lon
                     val urlStr =
                         "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-                            "&current=weather_code,is_day,precipitation,cloud_cover" +
+                            "&current=weather_code,is_day,precipitation,cloud_cover,temperature_2m" +
                             "&daily=sunrise,sunset&timezone=auto"
                     val conn = URL(urlStr).openConnection() as HttpURLConnection
                     conn.connectTimeout = 5000
@@ -486,6 +495,10 @@ class WeatherWallpaperService : WallpaperService() {
                     isDay = current.getInt("is_day")
                     precipitation = current.optDouble("precipitation", 0.0)
                     cloudCover = current.optDouble("cloud_cover", 0.0)
+                    val tempVal = current.optDouble("temperature_2m", Double.NaN)
+                    if (!tempVal.isNaN()) {
+                        temperatureC = tempVal
+                    }
 
                     val daily = root.optJSONObject("daily")
                     val sunriseArr = daily?.optJSONArray("sunrise")
@@ -499,10 +512,6 @@ class WeatherWallpaperService : WallpaperService() {
             }
         }
 
-        /**
-         * Cálculo solar fotovoltaico (declinación, ecuación del tiempo y ángulo horario)
-         * Devuelve Pair(sunriseHour, sunsetHour) en hora decimal local.
-         */
         private fun computeSolarWindow(
             latDeg: Double,
             lonDeg: Double,
@@ -543,6 +552,135 @@ class WeatherWallpaperService : WallpaperService() {
             return Pair(sunriseHour, sunsetHour)
         }
 
+        private fun drawWeatherIcon(
+            canvas: Canvas,
+            cx: Float,
+            cy: Float,
+            size: Float,
+            code: Int,
+            isDayNow: Boolean,
+            alpha: Int
+        ) {
+            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(alpha, 245, 249, 255)
+                style = Paint.Style.STROKE
+                strokeWidth = size * 0.09f
+                strokeCap = Paint.Cap.ROUND
+                setShadowLayer(size * 0.14f, 0f, size * 0.04f, Color.argb((alpha * 0.55f).toInt(), 0, 0, 0))
+            }
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(alpha, 245, 249, 255)
+                style = Paint.Style.FILL
+            }
+
+            val r = size * 0.42f
+            when {
+                code >= 95 -> {
+                    canvas.drawCircle(cx, cy - r * 0.15f, r * 0.52f, fillPaint)
+                    val path = Path().apply {
+                        moveTo(cx + r * 0.08f, cy + r * 0.05f)
+                        lineTo(cx - r * 0.25f, cy + r * 0.52f)
+                        lineTo(cx + r * 0.04f, cy + r * 0.52f)
+                        lineTo(cx - r * 0.16f, cy + r * 0.98f)
+                        lineTo(cx + r * 0.34f, cy + r * 0.40f)
+                        lineTo(cx + r * 0.06f, cy + r * 0.40f)
+                        close()
+                    }
+                    canvas.drawPath(path, fillPaint)
+                }
+                code in 71..77 || code in 85..86 -> {
+                    canvas.drawCircle(cx, cy - r * 0.2f, r * 0.48f, fillPaint)
+                    canvas.drawCircle(cx - r * 0.3f, cy + r * 0.45f, r * 0.11f, fillPaint)
+                    canvas.drawCircle(cx + r * 0.28f, cy + r * 0.55f, r * 0.11f, fillPaint)
+                }
+                code in 51..67 || code in 80..82 -> {
+                    canvas.drawCircle(cx, cy - r * 0.2f, r * 0.48f, fillPaint)
+                    canvas.drawLine(cx - r * 0.25f, cy + r * 0.32f, cx - r * 0.35f, cy + r * 0.72f, strokePaint)
+                    canvas.drawLine(cx + r * 0.22f, cy + r * 0.32f, cx + r * 0.12f, cy + r * 0.72f, strokePaint)
+                }
+                code in 2..3 || code == 45 || code == 48 -> {
+                    canvas.drawCircle(cx - r * 0.28f, cy + r * 0.08f, r * 0.38f, fillPaint)
+                    canvas.drawCircle(cx + r * 0.26f, cy + r * 0.12f, r * 0.32f, fillPaint)
+                    canvas.drawRoundRect(
+                        cx - r * 0.55f, cy + r * 0.05f,
+                        cx + r * 0.55f, cy + r * 0.44f,
+                        r * 0.2f, r * 0.2f, fillPaint
+                    )
+                }
+                isDayNow -> {
+                    canvas.drawCircle(cx, cy, r * 0.46f, strokePaint)
+                    for (i in 0 until 8) {
+                        val ang = i * PI / 4.0
+                        val x1 = cx + (cos(ang) * r * 0.68f).toFloat()
+                        val y1 = cy + (sin(ang) * r * 0.68f).toFloat()
+                        val x2 = cx + (cos(ang) * r * 0.96f).toFloat()
+                        val y2 = cy + (sin(ang) * r * 0.96f).toFloat()
+                        canvas.drawLine(x1, y1, x2, y2, strokePaint)
+                    }
+                }
+                else -> {
+                    canvas.drawCircle(cx, cy, r * 0.54f, strokePaint)
+                    val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb((alpha * 0.75f).toInt(), 12, 18, 34)
+                    }
+                    canvas.drawCircle(cx + r * 0.28f, cy - r * 0.18f, r * 0.44f, maskPaint)
+                }
+            }
+        }
+
+        private fun drawDiscreteOverlay(
+            canvas: Canvas,
+            w: Float,
+            h: Float,
+            nowDate: Date,
+            activeCode: Int,
+            isDayNow: Boolean,
+            moonIntensity: Float
+        ) {
+            val baseAlpha = if (moonIntensity > 0.65f) 118 else 132
+            val secondaryAlpha = (baseAlpha * 0.88f).toInt().coerceIn(40, 255)
+
+            val dateText = dateFormatter.format(nowDate).lowercase(dateLocale)
+            val tempText = temperatureC?.let { "${it.roundToInt()}°" } ?: "--°"
+            val timeText = timeFormatter.format(nowDate)
+
+            val centerX = w * 0.5f
+            val topY = h * 0.24f
+
+            val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(secondaryAlpha, 245, 249, 255)
+                textSize = w * 0.044f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setShadowLayer(w * 0.02f, 0f, w * 0.005f, Color.argb((secondaryAlpha * 0.5f).toInt(), 0, 0, 0))
+            }
+
+            val iconSize = w * 0.056f
+            val gap = w * 0.024f
+            val dateWidth = metaPaint.measureText(dateText)
+            val tempWidth = metaPaint.measureText(tempText)
+            val metaTotalWidth = dateWidth + gap + iconSize + gap + tempWidth
+
+            val metaStartX = centerX - metaTotalWidth * 0.5f
+            canvas.drawText(dateText, metaStartX, topY, metaPaint)
+
+            val iconCenterX = metaStartX + dateWidth + gap + iconSize * 0.5f
+            val iconCenterY = topY - metaPaint.textSize * 0.34f
+            drawWeatherIcon(canvas, iconCenterX, iconCenterY, iconSize, activeCode, isDayNow, secondaryAlpha)
+
+            val tempStartX = iconCenterX + iconSize * 0.5f + gap
+            canvas.drawText(tempText, tempStartX, topY, metaPaint)
+
+            val clockPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(baseAlpha, 250, 252, 255)
+                textSize = w * 0.145f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+                letterSpacing = 0.03f
+                setShadowLayer(w * 0.03f, 0f, w * 0.008f, Color.argb((baseAlpha * 0.52f).toInt(), 0, 0, 0))
+            }
+            canvas.drawText(timeText, centerX, topY + w * 0.165f, clockPaint)
+        }
+
         private fun drawFrame() {
             val holder: SurfaceHolder = surfaceHolder
             var canvas: Canvas? = null
@@ -565,6 +703,7 @@ class WeatherWallpaperService : WallpaperService() {
                 val prefs = getSharedPreferences("fondo_clima_prefs", Context.MODE_PRIVATE)
                 val mode = prefs.getString("weather_mode", "auto") ?: "auto"
                 val showCelestial = prefs.getBoolean("show_celestial", true)
+                val showClockOverlay = prefs.getBoolean("show_clock_overlay", true)
                 val manualCloudIntensity = prefs.getFloat("cloud_intensity", 0.65f).coerceIn(0f, 1f)
                 val solarMode = prefs.getString("solar_mode", "auto") ?: "auto"
 
@@ -711,6 +850,11 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
                 val moonIntensity = (1.0f - sunIntensity * 1.8f).coerceIn(0f, 1f)
+                val isDayNow = when (mode) {
+                    "sun" -> true
+                    "night" -> false
+                    else -> sunIntensity > 0.35f
+                }
 
                 val tintPaint = Paint()
 
@@ -1367,6 +1511,19 @@ class WeatherWallpaperService : WallpaperService() {
                             s[0] = Random.nextFloat()
                         }
                     }
+                }
+
+                // 9. Bloque fijo y discreto de fecha, icono de clima, temperatura y hora
+                if (showClockOverlay) {
+                    drawDiscreteOverlay(
+                        canvas = canvas,
+                        w = w,
+                        h = h,
+                        nowDate = cal.time,
+                        activeCode = activeCode,
+                        isDayNow = isDayNow,
+                        moonIntensity = moonIntensity
+                    )
                 }
             } finally {
                 if (canvas != null) {
