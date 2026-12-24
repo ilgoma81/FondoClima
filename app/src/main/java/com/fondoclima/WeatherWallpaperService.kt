@@ -24,12 +24,16 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.acos
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.tan
 import kotlin.random.Random
@@ -55,16 +59,15 @@ class WeatherWallpaperService : WallpaperService() {
         private var isDay = 1
         private var precipitation = 0.0
         private var cloudCover = 0.0
+        private var temperatureC: Double? = null
         private var meteoSunriseHour: Float? = null
         private var meteoSunsetHour: Float? = null
         private var lastLat = 38.2622
         private var lastLon = -0.7011
         private var lastFetch = 0L
 
-        // Humedad progresiva de la silueta (0f = seco, 1f = empapado)
         private var wetness = 0f
 
-        // Shader espacial AGSL con paralaje visible (32px) y muestreo suavizado
         private var depthRuntimeShader: Any? = null
         private val depthShaderCode = """
             uniform shader uImage;
@@ -177,7 +180,6 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
-        // Bancos de niebla en 3 capas
         private val fogBanks = List(18) { i ->
             val layer = i % 3
             val speed = when (layer) {
@@ -199,7 +201,6 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
-        // Cúmulos de nubes superiores en 3 capas (0=lejos suave, 1=medio, 2=cerca definido) con paso visible
         private val cloudBanks = List(15) { i ->
             val layer = i % 3
             val speed = when (layer) {
@@ -238,6 +239,10 @@ class WeatherWallpaperService : WallpaperService() {
 
         private var lightningAlpha = 0f
         private var time = 0f
+
+        private val dateLocale = Locale("es", "ES")
+        private val dateFormatter = SimpleDateFormat("EEE, d MMM", dateLocale)
+        private val timeFormatter = SimpleDateFormat("HH:mm", dateLocale)
 
         private val drawRunnable = object : Runnable {
             override fun run() {
@@ -304,7 +309,10 @@ class WeatherWallpaperService : WallpaperService() {
             sensorManager.unregisterListener(this)
             handler.removeCallbacks(drawRunnable)
             executor.shutdown()
-            segmenter.close()
+            try {
+                segmenter.close()
+            } catch (_: Exception) {
+            }
         }
 
         private fun loadPhotoAndDepth() {
@@ -474,7 +482,7 @@ class WeatherWallpaperService : WallpaperService() {
                     lastLon = lon
                     val urlStr =
                         "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-                            "&current=weather_code,is_day,precipitation,cloud_cover" +
+                            "&current=weather_code,is_day,precipitation,cloud_cover,temperature_2m" +
                             "&daily=sunrise,sunset&timezone=auto"
                     val conn = URL(urlStr).openConnection() as HttpURLConnection
                     conn.connectTimeout = 5000
@@ -486,6 +494,10 @@ class WeatherWallpaperService : WallpaperService() {
                     isDay = current.getInt("is_day")
                     precipitation = current.optDouble("precipitation", 0.0)
                     cloudCover = current.optDouble("cloud_cover", 0.0)
+                    val tempVal = current.optDouble("temperature_2m", Double.NaN)
+                    if (!tempVal.isNaN()) {
+                        temperatureC = tempVal
+                    }
 
                     val daily = root.optJSONObject("daily")
                     val sunriseArr = daily?.optJSONArray("sunrise")
@@ -499,10 +511,6 @@ class WeatherWallpaperService : WallpaperService() {
             }
         }
 
-        /**
-         * Cálculo solar fotovoltaico (declinación, ecuación del tiempo y ángulo horario)
-         * Devuelve Pair(sunriseHour, sunsetHour) en hora decimal local.
-         */
         private fun computeSolarWindow(
             latDeg: Double,
             lonDeg: Double,
@@ -543,6 +551,156 @@ class WeatherWallpaperService : WallpaperService() {
             return Pair(sunriseHour, sunsetHour)
         }
 
+        private fun drawWeatherIcon(
+            canvas: Canvas,
+            cx: Float,
+            cy: Float,
+            size: Float,
+            code: Int,
+            isDayNow: Boolean,
+            alpha: Int,
+            darkBacking: Boolean
+        ) {
+            val strokeColor = if (darkBacking) {
+                Color.argb(alpha, 255, 255, 255)
+            } else {
+                Color.argb(alpha, 232, 240, 250)
+            }
+            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = strokeColor
+                style = Paint.Style.STROKE
+                strokeWidth = size * 0.105f
+                strokeCap = Paint.Cap.ROUND
+                setShadowLayer(size * 0.18f, 0f, size * 0.06f, Color.argb(185, 0, 0, 0))
+            }
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = strokeColor
+                style = Paint.Style.FILL
+                setShadowLayer(size * 0.18f, 0f, size * 0.06f, Color.argb(185, 0, 0, 0))
+            }
+
+            val r = size * 0.44f
+            when {
+                code >= 95 -> {
+                    canvas.drawCircle(cx, cy - r * 0.15f, r * 0.52f, fillPaint)
+                    val path = Path().apply {
+                        moveTo(cx + r * 0.08f, cy + r * 0.05f)
+                        lineTo(cx - r * 0.25f, cy + r * 0.52f)
+                        lineTo(cx + r * 0.04f, cy + r * 0.52f)
+                        lineTo(cx - r * 0.16f, cy + r * 0.98f)
+                        lineTo(cx + r * 0.34f, cy + r * 0.40f)
+                        lineTo(cx + r * 0.06f, cy + r * 0.40f)
+                        close()
+                    }
+                    canvas.drawPath(path, fillPaint)
+                }
+                code in 71..77 || code in 85..86 -> {
+                    canvas.drawCircle(cx, cy - r * 0.2f, r * 0.48f, fillPaint)
+                    canvas.drawCircle(cx - r * 0.3f, cy + r * 0.45f, r * 0.12f, fillPaint)
+                    canvas.drawCircle(cx + r * 0.28f, cy + r * 0.55f, r * 0.12f, fillPaint)
+                }
+                code in 51..67 || code in 80..82 -> {
+                    canvas.drawCircle(cx, cy - r * 0.2f, r * 0.48f, fillPaint)
+                    canvas.drawLine(cx - r * 0.25f, cy + r * 0.32f, cx - r * 0.35f, cy + r * 0.72f, strokePaint)
+                    canvas.drawLine(cx + r * 0.22f, cy + r * 0.32f, cx + r * 0.12f, cy + r * 0.72f, strokePaint)
+                }
+                code in 2..3 || code == 45 || code == 48 -> {
+                    canvas.drawCircle(cx - r * 0.28f, cy + r * 0.08f, r * 0.38f, fillPaint)
+                    canvas.drawCircle(cx + r * 0.26f, cy + r * 0.12f, r * 0.32f, fillPaint)
+                    canvas.drawRoundRect(
+                        cx - r * 0.55f, cy + r * 0.05f,
+                        cx + r * 0.55f, cy + r * 0.44f,
+                        r * 0.2f, r * 0.2f, fillPaint
+                    )
+                }
+                isDayNow -> {
+                    canvas.drawCircle(cx, cy, r * 0.46f, strokePaint)
+                    for (i in 0 until 8) {
+                        val ang = i * PI / 4.0
+                        val x1 = cx + (cos(ang) * r * 0.68f).toFloat()
+                        val y1 = cy + (sin(ang) * r * 0.68f).toFloat()
+                        val x2 = cx + (cos(ang) * r * 0.98f).toFloat()
+                        val y2 = cy + (sin(ang) * r * 0.98f).toFloat()
+                        canvas.drawLine(x1, y1, x2, y2, strokePaint)
+                    }
+                }
+                else -> {
+                    canvas.drawCircle(cx, cy, r * 0.54f, strokePaint)
+                    val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb((alpha * 0.85f).toInt(), 10, 16, 30)
+                    }
+                    canvas.drawCircle(cx + r * 0.28f, cy - r * 0.18f, r * 0.44f, maskPaint)
+                }
+            }
+        }
+
+        private fun drawDiscreteOverlay(
+            canvas: Canvas,
+            w: Float,
+            h: Float,
+            nowDate: Date,
+            activeCode: Int,
+            isDayNow: Boolean,
+            moonIntensity: Float
+        ) {
+            val isBrightDay = isDayNow && moonIntensity < 0.35f
+            val baseAlpha = if (isBrightDay) 232 else 208
+            val secondaryAlpha = if (isBrightDay) 220 else 194
+
+            val dateText = dateFormatter.format(nowDate).lowercase(dateLocale)
+            val tempText = temperatureC?.let { "${it.roundToInt()}°" } ?: "--°"
+            val timeText = timeFormatter.format(nowDate)
+
+            val centerX = w * 0.5f
+            val topY = h * 0.24f
+
+            val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(secondaryAlpha, 255, 255, 255)
+                textSize = w * 0.058f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setShadowLayer(w * 0.03f, 0f, w * 0.009f, Color.argb(205, 0, 0, 0))
+            }
+
+            val iconSize = w * 0.074f
+            val gap = w * 0.028f
+            val dateWidth = metaPaint.measureText(dateText)
+            val tempWidth = metaPaint.measureText(tempText)
+            val metaTotalWidth = dateWidth + gap + iconSize + gap + tempWidth
+
+            val clockPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(baseAlpha, 255, 255, 255)
+                textSize = w * 0.205f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                letterSpacing = 0.02f
+                setShadowLayer(w * 0.045f, 0f, w * 0.014f, Color.argb(220, 0, 0, 0))
+            }
+
+            val clockY = topY + w * 0.225f
+            val pillLeft = centerX - w * 0.43f
+            val pillRight = centerX + w * 0.43f
+            val pillTop = topY - metaPaint.textSize * 1.18f
+            val pillBottom = clockY + w * 0.038f
+
+            val backingAlpha = if (isBrightDay) 94 else 72
+            val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(backingAlpha, 8, 14, 24)
+            }
+            canvas.drawRoundRect(pillLeft, pillTop, pillRight, pillBottom, w * 0.065f, w * 0.065f, pillPaint)
+
+            val metaStartX = centerX - metaTotalWidth * 0.5f
+            canvas.drawText(dateText, metaStartX, topY, metaPaint)
+
+            val iconCenterX = metaStartX + dateWidth + gap + iconSize * 0.5f
+            val iconCenterY = topY - metaPaint.textSize * 0.34f
+            drawWeatherIcon(canvas, iconCenterX, iconCenterY, iconSize, activeCode, isDayNow, secondaryAlpha, isBrightDay)
+
+            val tempStartX = iconCenterX + iconSize * 0.5f + gap
+            canvas.drawText(tempText, tempStartX, topY, metaPaint)
+
+            canvas.drawText(timeText, centerX, clockY, clockPaint)
+        }
+
         private fun drawFrame() {
             val holder: SurfaceHolder = surfaceHolder
             var canvas: Canvas? = null
@@ -565,6 +723,7 @@ class WeatherWallpaperService : WallpaperService() {
                 val prefs = getSharedPreferences("fondo_clima_prefs", Context.MODE_PRIVATE)
                 val mode = prefs.getString("weather_mode", "auto") ?: "auto"
                 val showCelestial = prefs.getBoolean("show_celestial", true)
+                val showClockOverlay = prefs.getBoolean("show_clock_overlay", true)
                 val manualCloudIntensity = prefs.getFloat("cloud_intensity", 0.65f).coerceIn(0f, 1f)
                 val solarMode = prefs.getString("solar_mode", "auto") ?: "auto"
 
@@ -589,7 +748,6 @@ class WeatherWallpaperService : WallpaperService() {
                 val isFoggy = activeCode == 45 || activeCode == 48
                 val isCloudy = activeCode == 2 || activeCode == 3
 
-                // Factor de nubosidad (0f..1f) para graduar densidad y ambiente
                 val cloudFactor: Float = when {
                     mode == "cloudy" || mode == "clouds" -> manualCloudIntensity.coerceIn(0.35f, 1f)
                     mode == "auto" -> {
@@ -623,7 +781,6 @@ class WeatherWallpaperService : WallpaperService() {
                 val bmp = backgroundBitmap
                 val depth = depthBitmap
 
-                // 1. Foto principal con Shader Espacial o respaldo limpio con zoom 1.10f
                 if (bmp != null) {
                     var usedShader = false
                     if (depth != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -650,7 +807,6 @@ class WeatherWallpaperService : WallpaperService() {
                         canvas.restore()
                     }
 
-                    // Sombra de contacto suave detrás de la inclinación
                     val mask = subjectMask
                     if (mask != null) {
                         val maskScale = maxOf(w / mask.width, h / mask.height) * 1.10f
@@ -680,7 +836,6 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawColor(Color.parseColor("#1a1f2c"))
                 }
 
-                // 2. CICLO SOLAR Y LUNAR ASTRONÓMICO / ESTACIONAL CON LENS FLARE ÓPTICO REAL
                 val cal = Calendar.getInstance(TimeZone.getDefault())
                 val hourFloat = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60f
                 val (sunriseHour, sunsetHour) = computeSolarWindow(lastLat, lastLon, cal, solarMode)
@@ -711,10 +866,14 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
                 val moonIntensity = (1.0f - sunIntensity * 1.8f).coerceIn(0f, 1f)
+                val isDayNow = when (mode) {
+                    "sun" -> true
+                    "night" -> false
+                    else -> sunIntensity > 0.35f
+                }
 
                 val tintPaint = Paint()
 
-                // --- CAPA NOCTURNA ---
                 if (moonIntensity > 0.01f) {
                     tintPaint.shader = LinearGradient(
                         0f, 0f, 0f, h,
@@ -771,7 +930,6 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // --- CAPA DIURNA (Cielo azul solo si NO está nublado) ---
                 if (sunIntensity > 0.01f && !isFoggy && !isStorm && !isCloudy) {
                     val isClearForSun = mode == "sun" || activeCode == 0 || activeCode == 1
                     val skyAlphaScale = if (isRaining) sunIntensity * 0.45f else sunIntensity
@@ -932,7 +1090,6 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 3. Cúmulos de nubes graduados por cloudFactor en la parte superior (sin velo de niebla)
                 if (isCloudy && !isFoggy && !isStorm) {
                     val densityScale = (0.45f + cloudFactor * 0.75f).coerceIn(0.45f, 1.20f)
 
@@ -1049,7 +1206,6 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 4. Efecto MOJADO PROGRESIVO sobre la silueta
                 val mask = subjectMask
                 if (bmp != null && mask != null && wetness > 0.01f) {
                     val maskScale = maxOf(w / mask.width, h / mask.height) * 1.10f
@@ -1085,7 +1241,6 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.restore()
                 }
 
-                // 5. Niebla 3D multicapa
                 if (isFoggy) {
                     val baseFog = Paint().apply {
                         color = Color.argb(35, 195, 205, 218)
@@ -1129,7 +1284,6 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 6. Lluvia graduada + Salpicaduras + Gotas escurriendo sobre la silueta + Gotas en cristal
                 if (isRaining && !isSnowing) {
                     val (activeDrops, speedFactor) = when {
                         isHeavy -> Pair(drops.size, 1.35f)
@@ -1297,7 +1451,6 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 7. Rayos / relámpagos en tormenta
                 if (isStorm) {
                     if (lightningAlpha <= 0f && Random.nextFloat() < 0.015f) {
                         lightningAlpha = 180f
@@ -1311,7 +1464,6 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 8. Nieve realista en 3 capas
                 if (isSnowing) {
                     val snowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
                     for (s in snowflakes) {
@@ -1367,6 +1519,18 @@ class WeatherWallpaperService : WallpaperService() {
                             s[0] = Random.nextFloat()
                         }
                     }
+                }
+
+                if (showClockOverlay) {
+                    drawDiscreteOverlay(
+                        canvas = canvas,
+                        w = w,
+                        h = h,
+                        nowDate = cal.time,
+                        activeCode = activeCode,
+                        isDayNow = isDayNow,
+                        moonIntensity = moonIntensity
+                    )
                 }
             } finally {
                 if (canvas != null) {
