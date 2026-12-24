@@ -231,22 +231,35 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
-        weatherCard.addView(sectionHeader("Ciclo solar y clima"))
+        weatherCard.addView(sectionHeader("Ciclo solar, hora y clima"))
 
         val prefs = getSharedPreferences("fondo_clima_prefs", Context.MODE_PRIVATE)
         val showCelestial = prefs.getBoolean("show_celestial", true)
+        val showClockOverlay = prefs.getBoolean("show_clock_overlay", true)
 
         val switchCelestial = Switch(this).apply {
             text = "Mostrar Sol y Luna en el cielo"
             textSize = 14f
             setTextColor(Color.parseColor("#E2E8F0"))
             isChecked = showCelestial
-            setPadding(0, dp(10), 0, dp(10))
+            setPadding(0, dp(10), 0, dp(8))
             setOnCheckedChangeListener { _, isChecked ->
                 prefs.edit().putBoolean("show_celestial", isChecked).apply()
             }
         }
         weatherCard.addView(switchCelestial)
+
+        val switchClockOverlay = Switch(this).apply {
+            text = "Mostrar hora, fecha y clima en el fondo"
+            textSize = 14f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            isChecked = showClockOverlay
+            setPadding(0, dp(6), 0, dp(10))
+            setOnCheckedChangeListener { _, isChecked ->
+                prefs.edit().putBoolean("show_clock_overlay", isChecked).apply()
+            }
+        }
+        weatherCard.addView(switchClockOverlay)
 
         val savedMode = prefs.getString("weather_mode", "auto") ?: "auto"
 
@@ -254,6 +267,7 @@ class MainActivity : AppCompatActivity() {
             "auto" to "Automático (clima y hora real)",
             "sun" to "Soleado / Día",
             "night" to "Noche despejada",
+            "clouds" to "Nublado",
             "fog" to "Niebla 3D",
             "drizzle" to "Llovizna suave",
             "rain" to "Lluvia intensa",
