@@ -559,21 +559,28 @@ class WeatherWallpaperService : WallpaperService() {
             size: Float,
             code: Int,
             isDayNow: Boolean,
-            alpha: Int
+            alpha: Int,
+            darkBacking: Boolean
         ) {
+            val strokeColor = if (darkBacking) {
+                Color.argb(alpha, 255, 255, 255)
+            } else {
+                Color.argb(alpha, 232, 240, 250)
+            }
             val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(alpha, 245, 249, 255)
+                color = strokeColor
                 style = Paint.Style.STROKE
-                strokeWidth = size * 0.09f
+                strokeWidth = size * 0.105f
                 strokeCap = Paint.Cap.ROUND
-                setShadowLayer(size * 0.14f, 0f, size * 0.04f, Color.argb((alpha * 0.55f).toInt(), 0, 0, 0))
+                setShadowLayer(size * 0.18f, 0f, size * 0.06f, Color.argb(185, 0, 0, 0))
             }
             val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(alpha, 245, 249, 255)
+                color = strokeColor
                 style = Paint.Style.FILL
+                setShadowLayer(size * 0.18f, 0f, size * 0.06f, Color.argb(185, 0, 0, 0))
             }
 
-            val r = size * 0.42f
+            val r = size * 0.44f
             when {
                 code >= 95 -> {
                     canvas.drawCircle(cx, cy - r * 0.15f, r * 0.52f, fillPaint)
@@ -590,8 +597,8 @@ class WeatherWallpaperService : WallpaperService() {
                 }
                 code in 71..77 || code in 85..86 -> {
                     canvas.drawCircle(cx, cy - r * 0.2f, r * 0.48f, fillPaint)
-                    canvas.drawCircle(cx - r * 0.3f, cy + r * 0.45f, r * 0.11f, fillPaint)
-                    canvas.drawCircle(cx + r * 0.28f, cy + r * 0.55f, r * 0.11f, fillPaint)
+                    canvas.drawCircle(cx - r * 0.3f, cy + r * 0.45f, r * 0.12f, fillPaint)
+                    canvas.drawCircle(cx + r * 0.28f, cy + r * 0.55f, r * 0.12f, fillPaint)
                 }
                 code in 51..67 || code in 80..82 -> {
                     canvas.drawCircle(cx, cy - r * 0.2f, r * 0.48f, fillPaint)
@@ -613,15 +620,15 @@ class WeatherWallpaperService : WallpaperService() {
                         val ang = i * PI / 4.0
                         val x1 = cx + (cos(ang) * r * 0.68f).toFloat()
                         val y1 = cy + (sin(ang) * r * 0.68f).toFloat()
-                        val x2 = cx + (cos(ang) * r * 0.96f).toFloat()
-                        val y2 = cy + (sin(ang) * r * 0.96f).toFloat()
+                        val x2 = cx + (cos(ang) * r * 0.98f).toFloat()
+                        val y2 = cy + (sin(ang) * r * 0.98f).toFloat()
                         canvas.drawLine(x1, y1, x2, y2, strokePaint)
                     }
                 }
                 else -> {
                     canvas.drawCircle(cx, cy, r * 0.54f, strokePaint)
                     val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.argb((alpha * 0.75f).toInt(), 12, 18, 34)
+                        color = Color.argb((alpha * 0.85f).toInt(), 10, 16, 30)
                     }
                     canvas.drawCircle(cx + r * 0.28f, cy - r * 0.18f, r * 0.44f, maskPaint)
                 }
@@ -637,8 +644,9 @@ class WeatherWallpaperService : WallpaperService() {
             isDayNow: Boolean,
             moonIntensity: Float
         ) {
-            val baseAlpha = if (moonIntensity > 0.65f) 118 else 132
-            val secondaryAlpha = (baseAlpha * 0.88f).toInt().coerceIn(40, 255)
+            val isBrightDay = isDayNow && moonIntensity < 0.35f
+            val baseAlpha = if (isBrightDay) 222 else 196
+            val secondaryAlpha = if (isBrightDay) 212 else 184
 
             val dateText = dateFormatter.format(nowDate).lowercase(dateLocale)
             val tempText = temperatureC?.let { "${it.roundToInt()}°" } ?: "--°"
@@ -648,37 +656,50 @@ class WeatherWallpaperService : WallpaperService() {
             val topY = h * 0.24f
 
             val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(secondaryAlpha, 245, 249, 255)
-                textSize = w * 0.044f
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setShadowLayer(w * 0.02f, 0f, w * 0.005f, Color.argb((secondaryAlpha * 0.5f).toInt(), 0, 0, 0))
+                color = Color.argb(secondaryAlpha, 255, 255, 255)
+                textSize = w * 0.056f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setShadowLayer(w * 0.028f, 0f, w * 0.008f, Color.argb(195, 0, 0, 0))
             }
 
-            val iconSize = w * 0.056f
-            val gap = w * 0.024f
+            val iconSize = w * 0.072f
+            val gap = w * 0.028f
             val dateWidth = metaPaint.measureText(dateText)
             val tempWidth = metaPaint.measureText(tempText)
             val metaTotalWidth = dateWidth + gap + iconSize + gap + tempWidth
+
+            val clockPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(baseAlpha, 255, 255, 255)
+                textSize = w * 0.195f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                letterSpacing = 0.02f
+                setShadowLayer(w * 0.042f, 0f, w * 0.012f, Color.argb(210, 0, 0, 0))
+            }
+
+            val clockY = topY + w * 0.215f
+            val pillLeft = centerX - w * 0.42f
+            val pillRight = centerX + w * 0.42f
+            val pillTop = topY - metaPaint.textSize * 1.15f
+            val pillBottom = clockY + w * 0.035f
+
+            val backingAlpha = if (isBrightDay) 78 else 54
+            val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(backingAlpha, 8, 14, 24)
+            }
+            canvas.drawRoundRect(pillLeft, pillTop, pillRight, pillBottom, w * 0.06f, w * 0.06f, pillPaint)
 
             val metaStartX = centerX - metaTotalWidth * 0.5f
             canvas.drawText(dateText, metaStartX, topY, metaPaint)
 
             val iconCenterX = metaStartX + dateWidth + gap + iconSize * 0.5f
             val iconCenterY = topY - metaPaint.textSize * 0.34f
-            drawWeatherIcon(canvas, iconCenterX, iconCenterY, iconSize, activeCode, isDayNow, secondaryAlpha)
+            drawWeatherIcon(canvas, iconCenterX, iconCenterY, iconSize, activeCode, isDayNow, secondaryAlpha, isBrightDay)
 
             val tempStartX = iconCenterX + iconSize * 0.5f + gap
             canvas.drawText(tempText, tempStartX, topY, metaPaint)
 
-            val clockPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(baseAlpha, 250, 252, 255)
-                textSize = w * 0.145f
-                textAlign = Paint.Align.CENTER
-                typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
-                letterSpacing = 0.03f
-                setShadowLayer(w * 0.03f, 0f, w * 0.008f, Color.argb((baseAlpha * 0.52f).toInt(), 0, 0, 0))
-            }
-            canvas.drawText(timeText, centerX, topY + w * 0.165f, clockPaint)
+            canvas.drawText(timeText, centerX, clockY, clockPaint)
         }
 
         private fun drawFrame() {
@@ -1513,7 +1534,7 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 9. Bloque fijo y discreto de fecha, icono de clima, temperatura y hora
+                // 9. Bloque fijo de fecha, icono de clima, temperatura y hora
                 if (showClockOverlay) {
                     drawDiscreteOverlay(
                         canvas = canvas,
