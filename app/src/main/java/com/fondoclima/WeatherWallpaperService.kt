@@ -66,10 +66,8 @@ class WeatherWallpaperService : WallpaperService() {
         private var lastLon = -0.7011
         private var lastFetch = 0L
 
-        // Humedad progresiva de la silueta (0f = seco, 1f = empapado)
         private var wetness = 0f
 
-        // Shader espacial AGSL con paralaje visible (32px) y muestreo suavizado
         private var depthRuntimeShader: Any? = null
         private val depthShaderCode = """
             uniform shader uImage;
@@ -182,7 +180,6 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
-        // Bancos de niebla en 3 capas
         private val fogBanks = List(18) { i ->
             val layer = i % 3
             val speed = when (layer) {
@@ -204,7 +201,6 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
-        // Cúmulos de nubes superiores en 3 capas (0=lejos suave, 1=medio, 2=cerca definido) con paso visible
         private val cloudBanks = List(15) { i ->
             val layer = i % 3
             val speed = when (layer) {
@@ -313,7 +309,10 @@ class WeatherWallpaperService : WallpaperService() {
             sensorManager.unregisterListener(this)
             handler.removeCallbacks(drawRunnable)
             executor.shutdown()
-            segmenter.close()
+            try {
+                segmenter.close()
+            } catch (_: Exception) {
+            }
         }
 
         private fun loadPhotoAndDepth() {
@@ -749,7 +748,6 @@ class WeatherWallpaperService : WallpaperService() {
                 val isFoggy = activeCode == 45 || activeCode == 48
                 val isCloudy = activeCode == 2 || activeCode == 3
 
-                // Factor de nubosidad (0f..1f) para graduar densidad y ambiente
                 val cloudFactor: Float = when {
                     mode == "cloudy" || mode == "clouds" -> manualCloudIntensity.coerceIn(0.35f, 1f)
                     mode == "auto" -> {
@@ -783,7 +781,6 @@ class WeatherWallpaperService : WallpaperService() {
                 val bmp = backgroundBitmap
                 val depth = depthBitmap
 
-                // 1. Foto principal con Shader Espacial o respaldo limpio con zoom 1.10f
                 if (bmp != null) {
                     var usedShader = false
                     if (depth != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -810,7 +807,6 @@ class WeatherWallpaperService : WallpaperService() {
                         canvas.restore()
                     }
 
-                    // Sombra de contacto suave detrás de la inclinación
                     val mask = subjectMask
                     if (mask != null) {
                         val maskScale = maxOf(w / mask.width, h / mask.height) * 1.10f
@@ -840,7 +836,6 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.drawColor(Color.parseColor("#1a1f2c"))
                 }
 
-                // 2. CICLO SOLAR Y LUNAR ASTRONÓMICO / ESTACIONAL CON LENS FLARE ÓPTICO REAL
                 val cal = Calendar.getInstance(TimeZone.getDefault())
                 val hourFloat = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60f
                 val (sunriseHour, sunsetHour) = computeSolarWindow(lastLat, lastLon, cal, solarMode)
@@ -879,7 +874,6 @@ class WeatherWallpaperService : WallpaperService() {
 
                 val tintPaint = Paint()
 
-                // --- CAPA NOCTURNA ---
                 if (moonIntensity > 0.01f) {
                     tintPaint.shader = LinearGradient(
                         0f, 0f, 0f, h,
@@ -936,7 +930,6 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // --- CAPA DIURNA (Cielo azul solo si NO está nublado) ---
                 if (sunIntensity > 0.01f && !isFoggy && !isStorm && !isCloudy) {
                     val isClearForSun = mode == "sun" || activeCode == 0 || activeCode == 1
                     val skyAlphaScale = if (isRaining) sunIntensity * 0.45f else sunIntensity
@@ -1097,7 +1090,6 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 3. Cúmulos de nubes graduados por cloudFactor en la parte superior (sin velo de niebla)
                 if (isCloudy && !isFoggy && !isStorm) {
                     val densityScale = (0.45f + cloudFactor * 0.75f).coerceIn(0.45f, 1.20f)
 
@@ -1214,7 +1206,6 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 4. Efecto MOJADO PROGRESIVO sobre la silueta
                 val mask = subjectMask
                 if (bmp != null && mask != null && wetness > 0.01f) {
                     val maskScale = maxOf(w / mask.width, h / mask.height) * 1.10f
@@ -1250,7 +1241,6 @@ class WeatherWallpaperService : WallpaperService() {
                     canvas.restore()
                 }
 
-                // 5. Niebla 3D multicapa
                 if (isFoggy) {
                     val baseFog = Paint().apply {
                         color = Color.argb(35, 195, 205, 218)
@@ -1294,7 +1284,6 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 6. Lluvia graduada + Salpicaduras + Gotas escurriendo sobre la silueta + Gotas en cristal
                 if (isRaining && !isSnowing) {
                     val (activeDrops, speedFactor) = when {
                         isHeavy -> Pair(drops.size, 1.35f)
@@ -1462,7 +1451,6 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 7. Rayos / relámpagos en tormenta
                 if (isStorm) {
                     if (lightningAlpha <= 0f && Random.nextFloat() < 0.015f) {
                         lightningAlpha = 180f
@@ -1476,7 +1464,6 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 8. Nieve realista en 3 capas
                 if (isSnowing) {
                     val snowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
                     for (s in snowflakes) {
@@ -1534,7 +1521,6 @@ class WeatherWallpaperService : WallpaperService() {
                     }
                 }
 
-                // 9. Bloque fijo de fecha, icono de clima, temperatura y hora
                 if (showClockOverlay) {
                     drawDiscreteOverlay(
                         canvas = canvas,
