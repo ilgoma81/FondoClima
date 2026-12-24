@@ -248,6 +248,35 @@ class MainActivity : AppCompatActivity() {
         }
         weatherCard.addView(switchCelestial)
 
+        var overlayEnabled = prefs.getBoolean("show_clock_overlay", true)
+        lateinit var btnToggleOverlay: Button
+        fun refreshOverlayButton() {
+            btnToggleOverlay.text = if (overlayEnabled) {
+                "Hora y temperatura en fondo: ON"
+            } else {
+                "Hora y temperatura en fondo: OFF"
+            }
+        }
+        btnToggleOverlay = styledButton(
+            text = "",
+            bgColor = "#1E293B",
+            textColor = "#E2E8F0",
+            strokeColor = "#38BDF8"
+        ).apply {
+            refreshOverlayButton()
+            setOnClickListener {
+                overlayEnabled = !overlayEnabled
+                prefs.edit().putBoolean("show_clock_overlay", overlayEnabled).apply()
+                refreshOverlayButton()
+                Toast.makeText(
+                    this@MainActivity,
+                    if (overlayEnabled) "Hora y temperatura activadas en el fondo" else "Hora y temperatura ocultadas",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        weatherCard.addView(btnToggleOverlay, marginParams(top = 4, bottom = 10))
+
         val savedMode = prefs.getString("weather_mode", "auto") ?: "auto"
 
         val modes = listOf(
