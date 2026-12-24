@@ -66,8 +66,10 @@ class WeatherWallpaperService : WallpaperService() {
         private var lastLon = -0.7011
         private var lastFetch = 0L
 
+        // Humedad progresiva de la silueta (0f = seco, 1f = empapado)
         private var wetness = 0f
 
+        // Shader espacial AGSL con paralaje visible (32px) y muestreo suavizado
         private var depthRuntimeShader: Any? = null
         private val depthShaderCode = """
             uniform shader uImage;
@@ -180,6 +182,7 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
+        // Bancos de niebla en 3 capas
         private val fogBanks = List(18) { i ->
             val layer = i % 3
             val speed = when (layer) {
@@ -201,6 +204,7 @@ class WeatherWallpaperService : WallpaperService() {
             )
         }
 
+        // Cúmulos de nubes superiores en 3 capas (0=lejos suave, 1=medio, 2=cerca definido) con paso visible
         private val cloudBanks = List(15) { i ->
             val layer = i % 3
             val speed = when (layer) {
@@ -511,6 +515,10 @@ class WeatherWallpaperService : WallpaperService() {
             }
         }
 
+        /**
+         * Cálculo solar fotovoltaico (declinación, ecuación del tiempo y ángulo horario)
+         * Devuelve Pair(sunriseHour, sunsetHour) en hora decimal local.
+         */
         private fun computeSolarWindow(
             latDeg: Double,
             lonDeg: Double,
@@ -644,8 +652,8 @@ class WeatherWallpaperService : WallpaperService() {
             moonIntensity: Float
         ) {
             val isBrightDay = isDayNow && moonIntensity < 0.35f
-            val baseAlpha = if (isBrightDay) 222 else 196
-            val secondaryAlpha = if (isBrightDay) 212 else 184
+            val baseAlpha = if (isBrightDay) 228 else 204
+            val secondaryAlpha = if (isBrightDay) 216 else 190
 
             val dateText = dateFormatter.format(nowDate).lowercase(dateLocale)
             val tempText = temperatureC?.let { "${it.roundToInt()}°" } ?: "--°"
@@ -682,7 +690,7 @@ class WeatherWallpaperService : WallpaperService() {
             val pillTop = topY - metaPaint.textSize * 1.15f
             val pillBottom = clockY + w * 0.035f
 
-            val backingAlpha = if (isBrightDay) 78 else 54
+            val backingAlpha = if (isBrightDay) 86 else 64
             val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb(backingAlpha, 8, 14, 24)
             }
