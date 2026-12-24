@@ -12,9 +12,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
-import android.view.ViewOutlineProvider
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -38,36 +36,28 @@ class MainActivity : AppCompatActivity() {
 
     private val pickImage = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            try {
-                val outFile = File(filesDir, "wallpaper_photo.jpg")
-                contentResolver.openInputStream(uri)?.use { input ->
-                    outFile.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
+            val outFile = File(filesDir, "wallpaper_photo.jpg")
+            contentResolver.openInputStream(uri)?.use { input ->
+                outFile.outputStream().use { output ->
+                    input.copyTo(output)
                 }
-                updatePreviews()
-                Toast.makeText(this, "Foto guardada. Generando mapa 3D...", Toast.LENGTH_SHORT).show()
-                generateDepthFromSavedPhoto()
-            } catch (_: Exception) {
-                Toast.makeText(this, "No se pudo guardar la foto", Toast.LENGTH_SHORT).show()
             }
+            updatePreviews()
+            Toast.makeText(this, "Foto guardada. Generando mapa 3D...", Toast.LENGTH_SHORT).show()
+            generateDepthFromSavedPhoto()
         }
     }
 
     private val pickDepthMap = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            try {
-                contentResolver.openInputStream(uri)?.use { input ->
-                    val outFile = File(filesDir, "wallpaper_depth.png")
-                    outFile.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
+            contentResolver.openInputStream(uri)?.use { input ->
+                val outFile = File(filesDir, "wallpaper_depth.png")
+                outFile.outputStream().use { output ->
+                    input.copyTo(output)
                 }
-                updatePreviews()
-                Toast.makeText(this, "Mapa 3D (Depth Map) externo guardado", Toast.LENGTH_SHORT).show()
-            } catch (_: Exception) {
-                Toast.makeText(this, "No se pudo guardar el mapa 3D", Toast.LENGTH_SHORT).show()
             }
+            updatePreviews()
+            Toast.makeText(this, "Mapa 3D (Depth Map) externo guardado", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -77,6 +67,22 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        val fineGranted = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!fineGranted && !coarseGranted) {
+            requestLocationPermission.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
 
         val rootBg = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
@@ -126,7 +132,6 @@ class MainActivity : AppCompatActivity() {
             )
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = roundedRect("#1E293B", 16f)
-            outlineProvider = ViewOutlineProvider.BACKGROUND
             clipToOutline = true
         }
 
@@ -243,35 +248,6 @@ class MainActivity : AppCompatActivity() {
         }
         weatherCard.addView(switchCelestial)
 
-        var overlayEnabled = prefs.getBoolean("show_clock_overlay", true)
-        lateinit var btnToggleOverlay: Button
-        fun refreshOverlayButton() {
-            btnToggleOverlay.text = if (overlayEnabled) {
-                "Hora y temperatura en fondo: ON"
-            } else {
-                "Hora y temperatura en fondo: OFF"
-            }
-        }
-        btnToggleOverlay = styledButton(
-            text = "",
-            bgColor = "#1E293B",
-            textColor = "#E2E8F0",
-            strokeColor = "#38BDF8"
-        ).apply {
-            refreshOverlayButton()
-            setOnClickListener {
-                overlayEnabled = !overlayEnabled
-                prefs.edit().putBoolean("show_clock_overlay", overlayEnabled).apply()
-                refreshOverlayButton()
-                Toast.makeText(
-                    this@MainActivity,
-                    if (overlayEnabled) "Hora y temperatura activadas en el fondo" else "Hora y temperatura ocultadas",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-        }
-        weatherCard.addView(btnToggleOverlay, marginParams(top = 4, bottom = 10))
-
         val savedMode = prefs.getString("weather_mode", "auto") ?: "auto"
 
         val modes = listOf(
@@ -292,7 +268,7 @@ class MainActivity : AppCompatActivity() {
 
         modes.forEachIndexed { index, (key, label) ->
             val rb = RadioButton(this).apply {
-                id = View.generateViewId() + index
+                id = 1000 + index
                 text = label
                 textSize = 15f
                 setTextColor(Color.parseColor("#E2E8F0"))
@@ -325,21 +301,13 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
             setPadding(dp(16), dp(16), dp(16), dp(16))
             setOnClickListener {
-                try {
-                    val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
-                        putExtra(
-                            WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
-                            ComponentName(this@MainActivity, WeatherWallpaperService::class.java)
-                        )
-                    }
-                    startActivity(intent)
-                } catch (_: Exception) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "No se pudo abrir el selector de fondos",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
+                    putExtra(
+                        WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                        ComponentName(this@MainActivity, WeatherWallpaperService::class.java)
+                    )
                 }
+                startActivity(intent)
             }
         }
         container.addView(btnSetWallpaper)
@@ -348,22 +316,6 @@ class MainActivity : AppCompatActivity() {
         setContentView(scrollView)
 
         updatePreviews()
-
-        val fineGranted = ContextCompat.checkSelfPermission(
-            this, Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        val coarseGranted = ContextCompat.checkSelfPermission(
-            this, Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (!fineGranted && !coarseGranted) {
-            requestLocationPermission.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
-        }
     }
 
     private fun generateDepthFromSavedPhoto() {
@@ -378,58 +330,47 @@ class MainActivity : AppCompatActivity() {
         tvDepthStatus.background = roundedRect("#422006", 20f)
 
         ioExecutor.execute {
-            try {
-                val bmp = BitmapFactory.decodeFile(photoFile.absolutePath)
-                if (bmp == null) {
-                    runOnUiThread {
-                        updatePreviews()
-                        Toast.makeText(this, "No se pudo leer la foto", Toast.LENGTH_SHORT).show()
-                    }
-                    return@execute
-                }
-
-                DepthMapGenerator.generateAndSave(applicationContext, bmp) { ok ->
-                    runOnUiThread {
-                        updatePreviews()
-                        val msg = if (ok) {
-                            "Mapa 3D generado automáticamente"
-                        } else {
-                            "Mapa 3D generado en modo respaldo"
-                        }
-                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-                    }
-                }
-            } catch (_: Exception) {
+            val bmp = BitmapFactory.decodeFile(photoFile.absolutePath)
+            if (bmp == null) {
                 runOnUiThread {
                     updatePreviews()
-                    Toast.makeText(this, "Error al generar el mapa 3D", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "No se pudo leer la foto", Toast.LENGTH_SHORT).show()
+                }
+                return@execute
+            }
+
+            DepthMapGenerator.generateAndSave(applicationContext, bmp) { ok ->
+                runOnUiThread {
+                    updatePreviews()
+                    val msg = if (ok) {
+                        "Mapa 3D generado automáticamente"
+                    } else {
+                        "Mapa 3D generado en modo respaldo"
+                    }
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                 }
             }
         }
     }
 
     private fun updatePreviews() {
-        try {
-            val photoFile = File(filesDir, "wallpaper_photo.jpg")
-            if (photoFile.exists()) {
-                val bmp = BitmapFactory.decodeFile(photoFile.absolutePath)
-                imgPreview.setImageBitmap(bmp)
-            } else {
-                imgPreview.setImageDrawable(null)
-            }
+        val photoFile = File(filesDir, "wallpaper_photo.jpg")
+        if (photoFile.exists()) {
+            val bmp = BitmapFactory.decodeFile(photoFile.absolutePath)
+            imgPreview.setImageBitmap(bmp)
+        } else {
+            imgPreview.setImageDrawable(null)
+        }
 
-            val depthFile = File(filesDir, "wallpaper_depth.png")
-            if (depthFile.exists()) {
-                tvDepthStatus.text = "ACTIVO"
-                tvDepthStatus.setTextColor(Color.parseColor("#4ADE80"))
-                tvDepthStatus.background = roundedRect("#14532D", 20f)
-            } else {
-                tvDepthStatus.text = "MODO NORMAL"
-                tvDepthStatus.setTextColor(Color.parseColor("#94A3B8"))
-                tvDepthStatus.background = roundedRect("#1E293B", 20f)
-            }
-        } catch (_: Exception) {
+        val depthFile = File(filesDir, "wallpaper_depth.png")
+        if (depthFile.exists()) {
+            tvDepthStatus.text = "ACTIVO"
+            tvDepthStatus.setTextColor(Color.parseColor("#4ADE80"))
+            tvDepthStatus.background = roundedRect("#14532D", 20f)
+        } else {
             tvDepthStatus.text = "MODO NORMAL"
+            tvDepthStatus.setTextColor(Color.parseColor("#94A3B8"))
+            tvDepthStatus.background = roundedRect("#1E293B", 20f)
         }
     }
 
